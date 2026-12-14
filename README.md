@@ -37,6 +37,7 @@ src/export/     MusicXML 4.0 generator (§9.1): three layouts
 src/preview/    lazy Verovio loader for the browser
 src/demo/       Version A demo page
 tests/          golden.test.ts = §13; engine, MusicXML, purity tests
+docs/sketch.jpg grid-layout reference sketch (§4.1–4.3), upright, metadata stripped
 ```
 
 ## Licenses of key dependencies
