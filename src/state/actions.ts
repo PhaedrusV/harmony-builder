@@ -202,13 +202,29 @@ export function splitNote(store: EditorStore, noteId: string, at: Tick): string 
 }
 
 /** Flip the note's enharmonic spelling (F♯ ↔ G♭, C ↔ B♯ …). */
+/** Accidentals of a line-of-fifths position: + sharps, − flats (F…B on the line are naturals). */
+const accidentalsAt = (lof: number): number => Math.floor((lof + 1) / 7);
+
+/**
+ * The enharmonic flip of a spelling (§4.4 context menu): the same pitch a
+ * dozen fifths away with the fewest accidentals, at most one (C♯↔D♭, B↔C♭,
+ * E𝄫→D). Undefined when there is none, e.g. a natural D, G or A.
+ */
+export function flipAlternative(spelling: string): string | undefined {
+  const lof = lofOf(spelling);
+  const best = [lof - 12, lof + 12]
+    .filter((l) => Math.abs(accidentalsAt(l)) <= 1)
+    .sort((a, b) => Math.abs(accidentalsAt(a)) - Math.abs(accidentalsAt(b)))[0];
+  return best === undefined ? undefined : spellingAtLof(best);
+}
+
 export function flipSpelling(store: EditorStore, noteId: string): void {
   const s = store.getState();
   const note = s.song.notes.find((n) => n.id === noteId);
   if (!note) return;
   const current = spellNote(s.analysis, note);
-  const lof = lofOf(current);
-  const alt = spellingAtLof(lof > 0 || (lof === 0 && pc(note.midi) === 0) ? lof - 12 : lof + 12);
+  const alt = flipAlternative(current);
+  if (!alt) return;
   let computedWithout: string | undefined;
   if (note.spellingOverride) {
     const tmp: Note = { ...note };

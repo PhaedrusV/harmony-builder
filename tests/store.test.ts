@@ -155,6 +155,12 @@ describe('note editing', () => {
     expect(S().song.nctTags.length).toBe(0);
   });
 
+  it('flip offers only single-accidental enharmonics', () => {
+    expect(['C#', 'Db', 'B', 'Cb', 'E', 'F', 'C', 'Ebb', 'D', 'G', 'A'].map((x) => A.flipAlternative(x) ?? '-')).toEqual(
+      ['Db', 'C#', 'Cb', 'B', 'Fb', 'E#', 'B#', 'D', '-', '-', '-'],
+    );
+  });
+
   it('N cycles user NCT kinds and back to none', () => {
     const [n] = enter(melody, 'D5');
     const span = S().song.chordSpans[0]!.id;
@@ -288,7 +294,11 @@ describe('parts and presets', () => {
 describe('rows: range in use, octave toggles, chromatic rows', () => {
   it('shows only the range in use; octave toggles reveal and hide', () => {
     enter(melody, 'C4 E4 G4 C5');
-    expect(inUseRange(S().song)).toEqual({ low: 57, high: 75 });
+    // the active (here: top) part's range C4–A5 together with the notes ± 3
+    expect(inUseRange(S().song)).toEqual({ low: 57, high: 81 });
+    // a lower active part brings its own range into use
+    const h3 = [...S().song.parts].sort((a, b) => a.order - b.order)[3]!;
+    expect(inUseRange(S().song, h3.id)).toEqual({ low: h3.rangeLow, high: 75 });
     A.octaveToggle(store, 'below', true);
     expect(visibleRange(S().song).low).toBe(45);
     expect(S().past.length).toBe(4); // view changes are not undoable edits

@@ -38,8 +38,9 @@ export interface UiState {
   playOnEntry: boolean;
   theme: Theme;
   panel: null | 'help' | 'parts' | 'songs' | 'settings';
-  picker: { spanId: string } | null;
-  badge: { spanId: string } | null;
+  /** Open chord picker / "picked X" popover, with its screen anchor. */
+  picker: { spanId: string; x: number; y: number } | null;
+  badge: { spanId: string; x: number; y: number } | null;
 }
 
 export interface HistoryEntry {
@@ -65,7 +66,8 @@ export interface EditorState {
 export const HISTORY_LIMIT = 500;
 
 export const defaultUi = (song: Song): UiState => ({
-  activePartId: [...song.parts].sort((a, b) => a.order - b.order)[0]?.id ?? '',
+  // start on the melody (entered first, §1), else the top part
+  activePartId: (song.parts.find((p) => p.isMelody) ?? [...song.parts].sort((a, b) => a.order - b.order)[0])?.id ?? '',
   duration: PPQ,
   dotted: false,
   snap: PPQ / 2,

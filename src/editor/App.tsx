@@ -1,0 +1,139 @@
+/** Harmony Builder editor (Version B). */
+import { useCallback, useEffect, useState } from 'react';
+import { measureAt } from '../engine/meter';
+import { displaySpelling } from '../engine/pitch';
+import { spanAt, spellNote } from '../engine/spelling';
+import { newSong } from '../model/newSong';
+import type { Preset } from '../model/presets';
+import { PPQ } from '../model/types';
+import * as P from '../state/persist';
+import { createEditorStore, loadSong, useEditor, type EditorStore } from '../state/store';
+import { BadgePopover, ChordPicker } from './ChordPicker';
+import { GridView } from './GridView';
+import { handleKey } from './keyboard';
+import { HelpPanel, PartsPanel, SettingsPanel, SongsPanel } from './Panels';
+import { resolveDark } from './theme';
+import { Toolbar } from './Toolbar';
+
+/** One editor store for the page (exposed on window for the Playwright checks). */
+export const store: EditorStore = createEditorStore(newSong({ bars: 8 }));
+(globalThis as { __harmony?: EditorStore }).__harmony = store;
+
+function StatusBar({ store }: { store: EditorStore }) {
+  const s = useEditor(store, (x) => x);
+  const { song, analysis, ui } = s;
+  const ms = analysis.measures;
+  const sel = ui.selectedNoteId ? song.notes.find((n) => n.id === ui.selectedNoteId) : undefined;
+  const t = sel ? sel.start : ui.cursor.tick;
+  const m = ms.length ? measureAt(ms, t) : undefined;
+  const beat = m ? 1 + (t - m.start + m.phase) / ((PPQ * 4) / m.meter.beatUnit) : 1;
+  const span = spanAt(analysis, t);
+  const key = song.keySpans[0];
+  const meter = song.meterSpans[0];
+  const part = song.parts.find((p) => p.id === (sel?.partId ?? ui.activePartId));
+  return (
+    <footer className="status" data-testid="status">
+      <span>
+        {key ? `${displaySpelling(key.tonicSpelling)} ${key.mode}` : ''} · {meter ? `${meter.beats}/${meter.beatUnit}` : ''} · ♩={song.tempoBpm}
+      </span>
+      <span>
+        m. {m?.number ?? 1}, beat {Number(beat.toFixed(3))}
+      </span>
+      <span>{part?.name}</span>
+      {sel && (
+        <span>
+          {displaySpelling(spellNote(analysis, sel))}
+          {Math.floor(sel.midi / 12) - 1} · {sel.dur / PPQ} {sel.dur === PPQ ? 'beat' : 'beats'}
+        </span>
+      )}
+      {span && (
+        <span data-testid="focus-chord" className={span.derived ? 'derived' : ''}>
+          {span.label || '—'}
+          {span.picked?.mismatch ? ` (picked ${span.picked.name})` : ''}
+        </span>
+      )}
+      <span className="muted right">? shortcuts</span>
+    </footer>
+  );
+}
+
+export function App() {
+  const [ready, setReady] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [userPresets, setUserPresets] = useState<Preset[]>([]);
+  const panel = useEditor(store, (s) => s.ui.panel);
+  const picker = useEditor(store, (s) => s.ui.picker);
+  const badge = useEditor(store, (s) => s.ui.badge);
+  const theme = useEditor(store, (s) => s.ui.theme);
+  const reloadPresets = useCallback(() => void P.listUserPresets().then(setUserPresets).catch(() => {}), []);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const last = P.lastSongId();
+        let song = last ? await P.loadSongRecord(last) : undefined;
+        if (!song) {
+          const list = await P.listSongs();
+          if (list[0]) song = await P.loadSongRecord(list[0].id);
+        }
+        if (!song) {
+          song = newSong({ title: 'Untitled', bars: 8 });
+          await P.saveSong(song);
+        }
+        if (cancelled) return;
+        loadSong(store, song);
+        P.rememberLastSong(song.id);
+        reloadPresets();
+        stop = P.startAutosave(store, 400, setSavedAt);
+      } catch (err) {
+        console.warn('Storage unavailable; working without autosave', err);
+      }
+      if (!cancelled) setReady(true);
+    })();
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [reloadPresets]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return; // a popup already handled it
+      if (handleKey(store, e)) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    const apply = () => {
+      document.documentElement.dataset.theme = resolveDark(theme) ? 'dark' : 'light';
+    };
+    apply();
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [theme]);
+
+  useEffect(() => {
+    if (savedAt === null) return;
+    const t = setTimeout(() => setSavedAt(null), 1500);
+    return () => clearTimeout(t);
+  }, [savedAt]);
+
+  return (
+    <div className="app" data-ready={ready ? 'yes' : 'no'}>
+      <Toolbar store={store} savedAt={savedAt} />
+      <GridView store={store} />
+      <StatusBar store={store} />
+      {picker && <ChordPicker key={`${picker.spanId}:${picker.x}:${picker.y}`} store={store} />}
+      {badge && <BadgePopover store={store} />}
+      {panel === 'songs' && <SongsPanel store={store} userPresets={userPresets} />}
+      {panel === 'parts' && <PartsPanel store={store} userPresets={userPresets} reloadPresets={reloadPresets} />}
+      {panel === 'settings' && <SettingsPanel store={store} />}
+      {panel === 'help' && <HelpPanel store={store} />}
+    </div>
+  );
+}

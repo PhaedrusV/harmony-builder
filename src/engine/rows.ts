@@ -80,24 +80,24 @@ export interface PitchRange {
 }
 
 /**
- * The range in use: the notes ± RANGE_MARGIN. With no notes yet, the range of
- * `emptyPartId` (the active part), else of the top part, else C4–C5.
+ * The range in use: the active part's range (`activePartId`; with none, the
+ * top part's) together with every note ± RANGE_MARGIN. Octaves outside it stay
+ * hidden until a note lands there or the user reveals them (octave toggles).
  */
-export function inUseRange(song: Song, emptyPartId?: string): PitchRange {
-  let lo = Infinity;
-  let hi = -Infinity;
+export function inUseRange(song: Song, activePartId?: string): PitchRange {
+  const part = song.parts.find((p) => p.id === activePartId) ?? [...song.parts].sort((a, b) => a.order - b.order)[0];
+  let lo = part ? part.rangeLow : 60;
+  let hi = part ? part.rangeHigh : 72;
   for (const n of song.notes) {
-    if (n.midi < lo) lo = n.midi;
-    if (n.midi > hi) hi = n.midi;
+    if (n.midi - RANGE_MARGIN < lo) lo = n.midi - RANGE_MARGIN;
+    if (n.midi + RANGE_MARGIN > hi) hi = n.midi + RANGE_MARGIN;
   }
-  if (lo !== Infinity) return { low: Math.max(0, lo - RANGE_MARGIN), high: Math.min(127, hi + RANGE_MARGIN) };
-  const part = song.parts.find((p) => p.id === emptyPartId) ?? [...song.parts].sort((a, b) => a.order - b.order)[0];
-  return part ? { low: part.rangeLow, high: part.rangeHigh } : { low: 60, high: 72 };
+  return { low: Math.max(0, lo), high: Math.min(127, hi) };
 }
 
 /** The range in use widened by the octaves the user revealed. */
-export function visibleRange(song: Song, emptyPartId?: string): PitchRange {
-  const r = inUseRange(song, emptyPartId);
+export function visibleRange(song: Song, activePartId?: string): PitchRange {
+  const r = inUseRange(song, activePartId);
   const v = song.view;
   return {
     low: Math.max(0, Math.min(r.low, v?.revealedLow ?? r.low)),
@@ -111,9 +111,9 @@ export function visibleRange(song: Song, emptyPartId?: string): PitchRange {
  * is hidden again (never below the range in use). Returns undefined when the
  * edge is back at the range in use.
  */
-export function toggleOctave(song: Song, edge: 'above' | 'below', show: boolean, emptyPartId?: string): number | undefined {
-  const used = inUseRange(song, emptyPartId);
-  const cur = visibleRange(song, emptyPartId);
+export function toggleOctave(song: Song, edge: 'above' | 'below', show: boolean, activePartId?: string): number | undefined {
+  const used = inUseRange(song, activePartId);
+  const cur = visibleRange(song, activePartId);
   if (edge === 'above') {
     const next = show ? Math.min(127, cur.high + 12) : cur.high - 12;
     return next > used.high ? next : undefined;
