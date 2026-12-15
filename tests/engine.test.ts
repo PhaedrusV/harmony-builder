@@ -70,15 +70,41 @@ describe('naming', () => {
 });
 
 describe('analysis details', () => {
-  it('bass: bottom part at span start, else its lowest note in the span', () => {
+  it('bass (user rule): lowest non-NCT note sounding at the span start, in any part', () => {
     const song = buildSong({
       notes: [
         { part: 0, pitch: 'E5', at: 0, beats: 4 },
-        { part: 3, pitch: 'G3', at: 1, beats: 1 },
-        { part: 3, pitch: 'C3', at: 2, beats: 2 },
+        { part: 1, pitch: 'G3', at: 0, beats: 4 }, // a crossed-under upper part is the bass
+        { part: 3, pitch: 'C4', at: 0, beats: 2 },
+        { part: 3, pitch: 'C3', at: 2, beats: 2 }, // later and lower: ignored
       ],
     });
-    expect(analyzeSong(song).spans[0]!.bassMidi).toBe(midiOf('C3'));
+    const s = analyzeSong(song).spans[0]!;
+    expect(s.bassMidi).toBe(midiOf('G3'));
+    expect(s.bassPc).toBe(7);
+  });
+
+  it('bass (user rule): undefined when nothing sounds at the span start', () => {
+    const song = buildSong({ notes: [{ part: 3, pitch: 'C3', at: 1, beats: 3 }] });
+    const s = analyzeSong(song).spans[0]!;
+    expect(s.bassMidi).toBeUndefined();
+    expect(s.bassPc).toBeUndefined();
+  });
+
+  it('bass (user rule): a declared chord fixes the bass — root, or its slash bass', () => {
+    const notes = [
+      { part: 0, pitch: 'C5', at: 0, beats: 4 },
+      { part: 1, pitch: 'G4', at: 0, beats: 4 },
+      { part: 3, pitch: 'E3', at: 0, beats: 4 },
+    ];
+    const plain = analyzeSong(buildSong({ settings: { slashChords: true }, spans: [{ at: 0, beats: 4, chord: 'C' }], notes }));
+    expect(plain.spans[0]!.bassPc).toBe(0); // declared root, not the sung E
+    expect(plain.spans[0]!.name).toBe('C');
+    // an explicit slash pick shows even with slashChords off
+    const slash = analyzeSong(buildSong({ spans: [{ at: 0, beats: 4, chord: 'C/E' }], notes }));
+    expect(slash.spans[0]!.bassPc).toBe(4);
+    expect(slash.spans[0]!.name).toBe('C/E');
+    expect(slash.spans[0]!.picked?.mismatch).toBe(false);
   });
 
   it('"picked X" badge lists the responsible notes', () => {

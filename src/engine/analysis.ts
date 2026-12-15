@@ -197,22 +197,23 @@ function analyzeSpan(
   }
   const effectiveMask = declMask | chordToneMask;
 
-  // bass(S): the bottom part's non-NCT note sounding at S's start; else its
-  // lowest non-NCT note anywhere in S; else undefined. A declared slash bass
-  // is the fallback when the bass part is silent.
+  // bass(S) — the user's rule (Version B review; replaces §5.1's
+  // "lowest-ordered part"):
+  //   1. a declared (picked or confirmed) chord fixes the bass: its slash bass
+  //      if it has one, else its root;
+  //   2. otherwise the lowest non-NCT note sounding at S's start, in any part;
+  //   3. otherwise undefined.
+  // bassMidi is always the sung note from rule 2 (informational).
   let bassMidi: number | undefined;
-  const bp = a.index.bassPartId;
-  if (bp) {
-    const isChordTone = (n: Note): boolean => !roles.get(n.id)?.active;
-    const atStart = soundingAt(a.index, bp, span.start);
-    if (atStart && isChordTone(atStart)) bassMidi = atStart.midi;
-    else {
-      for (const n of overlapping(a.index, bp, span.start, span.end)) {
-        if (isChordTone(n) && (bassMidi === undefined || n.midi < bassMidi)) bassMidi = n.midi;
-      }
-    }
+  for (const p of a.index.partsInOrder) {
+    const n = soundingAt(a.index, p.id, span.start);
+    if (n && !roles.get(n.id)?.active && (bassMidi === undefined || n.midi < bassMidi)) bassMidi = n.midi;
   }
-  const bassPc = bassMidi !== undefined ? pc(bassMidi) : span.declared?.bassPc;
+  const bassPc = span.declared
+    ? (span.declared.bassPc ?? span.declared.rootPc)
+    : bassMidi !== undefined
+      ? pc(bassMidi)
+      : undefined;
 
   const ctx: NamingContext = { key, reference: ref, declared: span.declared, settings: song.settings };
   const { reading, name } = nameChord(effectiveMask, bassPc, ctx);
@@ -229,8 +230,7 @@ function analyzeSpan(
       reading.rootPc !== d.rootPc ||
       reading.templateId !== d.template ||
       reading.addsPcs.length > 0 ||
-      reading.omitsPcs.length > 0 ||
-      (d.bassPc !== undefined && bassPc !== d.bassPc);
+      reading.omitsPcs.length > 0;
     picked = { name: declaredName(d, key, song.settings), mismatch, responsibleNoteIds };
 
     if (sounding.length) {

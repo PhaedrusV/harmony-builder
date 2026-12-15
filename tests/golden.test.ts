@@ -103,39 +103,48 @@ describe('§13 golden tests', () => {
     expect(spanName(song, 0)).toBe('Am7');
   });
 
-  const upperCEGA = (at: number) => [
-    { part: 0, pitch: 'A4', at, beats: 4 },
-    { part: 1, pitch: 'G4', at, beats: 4 },
-    { part: 2, pitch: 'E4', at, beats: 2 },
+  // §13 "no bass" (the lowest part is silent). Under the user's bass rule the
+  // bass is the lowest note sounding at the span start, here the E4, which is
+  // the root of neither C6 nor Am7, so the bass stage ties and the tonnetz
+  // stage decides, as the test intends. A second variant has nothing sounding
+  // at the start (bass undefined).
+  const upperCEGA = (at: number, lead = 0) => [
+    { part: 0, pitch: 'A4', at: at + lead, beats: 4 - lead },
+    { part: 1, pitch: 'G4', at: at + lead, beats: 4 - lead },
+    { part: 2, pitch: 'E4', at: at + lead, beats: 2 - lead },
     { part: 2, pitch: 'C4', at: at + 2, beats: 2 },
-    // part 3 (bass) silent → no bass
+    // part 3 (bass) silent
   ];
 
   it('7. {C,E,G,A}, no bass, previous chord F → Am7 (PLR F→Am = 1, F→C = 2)', () => {
     expect(name(pcs('C', 'E', 'G', 'A'), undefined, ctx({ ref: 'F' }))).toBe('Am7');
-    const song = buildSong({
-      spans: [
-        { at: 0, beats: 4, chord: 'F' },
-        { at: 4, beats: 4 },
-      ],
-      notes: upperCEGA(4),
-    });
-    const a = analyzeSong(song);
-    expect(a.spans[0]!.name).toBe('F');
-    expect(a.spans[1]!.bassPc).toBeUndefined();
-    expect(a.spans[1]!.name).toBe('Am7');
+    for (const lead of [0, 1]) {
+      const song = buildSong({
+        spans: [
+          { at: 0, beats: 4, chord: 'F' },
+          { at: 4, beats: 4 },
+        ],
+        notes: upperCEGA(4, lead),
+      });
+      const a = analyzeSong(song);
+      expect(a.spans[0]!.name).toBe('F');
+      expect(a.spans[1]!.bassPc).toBe(lead ? undefined : 4);
+      expect(a.spans[1]!.name).toBe('Am7');
+    }
   });
 
   it('8. {C,E,G,A}, no bass, previous chord G → C6 (PLR G→C = 2, G→Am = 3)', () => {
     expect(name(pcs('C', 'E', 'G', 'A'), undefined, ctx({ ref: 'G' }))).toBe('C6');
-    const song = buildSong({
-      spans: [
-        { at: 0, beats: 4, chord: 'G' },
-        { at: 4, beats: 4 },
-      ],
-      notes: upperCEGA(4),
-    });
-    expect(spanName(song, 1)).toBe('C6');
+    for (const lead of [0, 1]) {
+      const song = buildSong({
+        spans: [
+          { at: 0, beats: 4, chord: 'G' },
+          { at: 4, beats: 4 },
+        ],
+        notes: upperCEGA(4, lead),
+      });
+      expect(spanName(song, 1)).toBe('C6');
+    }
   });
 
   it('9. {C,E,G}, bass E, slash on → C/E (not an E chord)', () => {
@@ -206,8 +215,9 @@ describe('§13 golden tests', () => {
     const role = a.spans[0]!.roles.get(d.id);
     expect(role?.origin).toBe('auto');
     expect(role?.active).toBe(true);
-    // SPEC CONFLICT: §13 says "passing", but the melody is E4–D4–E4, which §5.6's
-    // own rule classifies as a neighbor ("returns to the previous pitch").
+    // §13 says "passing"; E4–D4–E4 is a neighbor by §5.6's own rule. The user
+    // ruled (Version B review) that only the name matters: the NCT is left out
+    // of it. The classifier's kind is kept as §5.6 defines it.
     expect(role?.kind).toBe('neighbor');
     expect(a.spans[0]!.name).toBe('C');
     // no other note is auto-tagged anywhere in the fixture

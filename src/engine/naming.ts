@@ -200,8 +200,11 @@ export function readingFromCandidate(c: Candidate, bassPc: number | undefined, c
     .map((p) => c.template.degrees[c.template.intervals.indexOf(intervalOf(p, c.rootPc))]!)
     .sort((a, b) => a - b);
   const toneSpellings = spellReading(rootSpelling, c.rootPc, c.template, addsPcs);
+  // A slash bass picked by the user always shows; otherwise it follows the
+  // slashChords setting.
+  const explicitSlash = declared?.bassPc !== undefined && declared.bassPc === bassPc;
   const slash =
-    settings.slashChords && bassPc !== undefined && bassPc !== c.rootPc
+    (settings.slashChords || explicitSlash) && bassPc !== undefined && bassPc !== c.rootPc
       ? (toneSpellings.get(bassPc) ?? spellInKey(bassPc, key))
       : undefined;
   const name = formatChordName(
