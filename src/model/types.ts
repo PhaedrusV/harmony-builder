@@ -20,7 +20,11 @@ export type Midi = number;
 export type Id = string;
 
 export type Mode = 'major' | 'minor' | 'dorian' | 'mixolydian';
-export type Clef = 'treble' | 'treble8vb' | 'bass' | 'alto';
+/**
+ * 'bass8va': bass clef sounding an octave higher than written (superscript 8),
+ * used for baritone and bass in women's barbershop (see presets.ts).
+ */
+export type Clef = 'treble' | 'treble8vb' | 'bass' | 'bass8va' | 'alto';
 export type StemDir = 'up' | 'down';
 
 export interface KeySpan {
@@ -193,4 +197,19 @@ export interface Song {
   /** Chromatic rows the user expanded manually (§4.2). Sorted, unique. */
   revealedChromaticPcs: PitchClass[];
   settings: SongSettings;
+  /** Saved grid view state (not part of undo history). Optional: absent = defaults. */
+  view?: SongView;
+}
+
+/**
+ * Grid view state saved with the song. By default the grid shows only the
+ * pitch range in use (the notes, plus a small margin); further octaves are
+ * revealed with toggles (user decision, Version B review).
+ */
+export interface SongView {
+  /** Lowest / highest MIDI pitch the user revealed beyond the range in use. */
+  revealedLow?: Midi;
+  revealedHigh?: Midi;
+  /** Toolbar toggle: show all 12 pitch-class rows. */
+  showAllChromatic?: boolean;
 }

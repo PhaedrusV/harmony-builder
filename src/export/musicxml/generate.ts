@@ -133,7 +133,9 @@ function staffFor(parts: Part[], i: number, close: boolean): StaffDef {
     xmlId: `P${i + 1}`,
     name: parts.map((p) => p.name).join(' / '),
     abbrev: parts.map((p) => p.abbrev).join(' / '),
-    clef: parts[0]!.clef,
+    // A shared staff takes its lowest part's clef (SATB close score puts the
+    // tenor, written treble-8vb in open score, on the bass staff).
+    clef: parts.at(-1)!.clef,
     voices,
   };
 }
@@ -401,6 +403,7 @@ const CLEF_XML: Record<Clef, string[]> = {
   treble: [el('sign', 'G'), el('line', 2)],
   treble8vb: [el('sign', 'G'), el('line', 2), el('clef-octave-change', -1)],
   bass: [el('sign', 'F'), el('line', 4)],
+  bass8va: [el('sign', 'F'), el('line', 4), el('clef-octave-change', 1)],
   alto: [el('sign', 'C'), el('line', 3)],
 };
 

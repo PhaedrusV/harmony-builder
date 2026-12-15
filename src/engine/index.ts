@@ -10,3 +10,4 @@ export * from './analysis';
 export * from './spelling';
 export * from './rows';
 export * from './lyrics';
+export * from './picker';

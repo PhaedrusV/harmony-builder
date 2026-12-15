@@ -4,13 +4,19 @@ import type { ChordSpan, DeclaredChord, Note, Part, Song, Tick } from './types';
 import { PPQ } from './types';
 
 let idCounter = 0;
-/** Short unique ids. Deterministic within a process when `resetIds` is used (tests). */
+/**
+ * Random per-process prefix so ids made in different sessions never collide
+ * when songs are reopened. `resetIds()` clears it for deterministic tests.
+ */
+let idSession = Math.floor(Math.random() * 36 ** 5).toString(36).padStart(5, '0');
+/** Short unique ids, e.g. "n4k2xz1". Deterministic after `resetIds()` (tests). */
 export function makeId(prefix = 'id'): string {
   idCounter += 1;
-  return `${prefix}${idCounter.toString(36)}`;
+  return `${prefix}${idSession}${idCounter.toString(36)}`;
 }
 export function resetIds(): void {
   idCounter = 0;
+  idSession = '';
 }
 
 export function createSong(init: Partial<Song> = {}): Song {

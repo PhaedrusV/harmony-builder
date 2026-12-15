@@ -64,3 +64,83 @@ export function collapsedSlots(v: RowVisibility): number[] {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Vertical range (user decision, Version B review): show only the pitch range
+// in use, plus a small margin. Octaves beyond it are hidden until revealed
+// with the toggles (song.view.revealedLow/High) or until notes use them.
+
+/** Semitones shown beyond the highest and lowest notes. */
+export const RANGE_MARGIN = 3;
+
+export interface PitchRange {
+  /** Inclusive MIDI bounds. */
+  low: number;
+  high: number;
+}
+
+/**
+ * The range in use: the notes ± RANGE_MARGIN. With no notes yet, the range of
+ * `emptyPartId` (the active part), else of the top part, else C4–C5.
+ */
+export function inUseRange(song: Song, emptyPartId?: string): PitchRange {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const n of song.notes) {
+    if (n.midi < lo) lo = n.midi;
+    if (n.midi > hi) hi = n.midi;
+  }
+  if (lo !== Infinity) return { low: Math.max(0, lo - RANGE_MARGIN), high: Math.min(127, hi + RANGE_MARGIN) };
+  const part = song.parts.find((p) => p.id === emptyPartId) ?? [...song.parts].sort((a, b) => a.order - b.order)[0];
+  return part ? { low: part.rangeLow, high: part.rangeHigh } : { low: 60, high: 72 };
+}
+
+/** The range in use widened by the octaves the user revealed. */
+export function visibleRange(song: Song, emptyPartId?: string): PitchRange {
+  const r = inUseRange(song, emptyPartId);
+  const v = song.view;
+  return {
+    low: Math.max(0, Math.min(r.low, v?.revealedLow ?? r.low)),
+    high: Math.min(127, Math.max(r.high, v?.revealedHigh ?? r.high)),
+  };
+}
+
+/**
+ * New revealed bound after an octave toggle. `dir` 'up'/'down' picks the
+ * edge; `show` reveals one more octave there, otherwise one revealed octave
+ * is hidden again (never below the range in use). Returns undefined when the
+ * edge is back at the range in use.
+ */
+export function toggleOctave(song: Song, edge: 'above' | 'below', show: boolean, emptyPartId?: string): number | undefined {
+  const used = inUseRange(song, emptyPartId);
+  const cur = visibleRange(song, emptyPartId);
+  if (edge === 'above') {
+    const next = show ? Math.min(127, cur.high + 12) : cur.high - 12;
+    return next > used.high ? next : undefined;
+  }
+  const next = show ? Math.max(0, cur.low - 12) : cur.low + 12;
+  return next < used.low ? next : undefined;
+}
+
+export type GridLane =
+  | { kind: 'row'; midi: number; pc: number; diatonic: boolean; collapsible: boolean }
+  /** A collapsed chromatic row between two diatonic rows a whole step apart (▸ chevron). */
+  | { kind: 'slot'; midi: number; pc: number };
+
+/** Lanes from the top of the grid down: visible rows and collapsed chromatic slots. */
+export function gridLanes(v: RowVisibility, range: PitchRange, showAll = false): GridLane[] {
+  const out: GridLane[] = [];
+  for (let m = range.high; m >= range.low; m--) {
+    const p = pc(m);
+    const diatonic = has(v.diatonicMask, p);
+    if (diatonic || showAll || has(v.visibleMask, p)) {
+      out.push({ kind: 'row', midi: m, pc: p, diatonic, collapsible: !showAll && isRowCollapsible(v, p) });
+    } else if (has(v.diatonicMask, p - 1) && has(v.diatonicMask, p + 1)) {
+      out.push({ kind: 'slot', midi: m, pc: p });
+    }
+  }
+  // no slot at either edge
+  while (out[0]?.kind === 'slot') out.shift();
+  while (out.at(-1)?.kind === 'slot') out.pop();
+  return out;
+}
