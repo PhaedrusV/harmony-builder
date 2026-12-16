@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { engravingChanged, exportSettingsFor, PAGE_MM, type ExportSettings } from '../export/settings';
 import { renderScore, type RenderedFile } from '../output/renderer';
+import { onPlayhead } from '../audio/player';
 import { setUi, useEditor, type EditorStore } from '../state/store';
 
 export const PREVIEW_DEBOUNCE_MS = 300;
@@ -97,6 +98,64 @@ export function PreviewPane({ store }: { store: EditorStore }) {
     });
   }, [files, selected]);
 
+  // playhead (§8): the sounding notes turn red, a line runs through their system, and the pane follows
+  const cursor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = body.current;
+    if (!el || !files) return;
+    const byNote = new Map<string, Element[]>();
+    files.forEach((f, fi) => {
+      const sec = el.querySelector(`[data-file="${fi}"]`);
+      if (!sec || !f.noteIds) return;
+      for (const [xid, nid] of Object.entries(f.noteIds)) {
+        const g = sec.querySelector(`[id="${xid}"]`);
+        if (g) byNote.set(nid, [...(byNote.get(nid) ?? []), g]);
+      }
+    });
+    let lit: Element[] = [];
+    let lastKey = '';
+    const clear = (): void => {
+      for (const g of lit) g.classList.remove('hb-play');
+      lit = [];
+      lastKey = '';
+      if (cursor.current) cursor.current.style.display = 'none';
+    };
+    const off = onPlayhead((t) => {
+      if (t === null) return clear();
+      const ids = store
+        .getState()
+        .song.notes.filter((n) => n.start <= t && t < n.start + n.dur)
+        .map((n) => n.id);
+      const key = ids.join(',');
+      if (key === lastKey) return;
+      for (const g of lit) g.classList.remove('hb-play');
+      lit = ids.flatMap((id) => byNote.get(id) ?? []);
+      lastKey = key;
+      for (const g of lit) g.classList.add('hb-play');
+      const first = lit[0];
+      const line = cursor.current;
+      if (!first || !line) {
+        if (line) line.style.display = 'none';
+        return;
+      }
+      const b = el.getBoundingClientRect();
+      const n = first.getBoundingClientRect();
+      // the measure's staves (with their lyrics), not the whole system: that box takes in the title
+      const sys = (first.closest('g.measure') ?? first).getBoundingClientRect();
+      line.style.display = 'block';
+      line.style.left = `${n.left + n.width / 2 - b.left + el.scrollLeft}px`;
+      line.style.top = `${sys.top - b.top + el.scrollTop - 4}px`;
+      line.style.height = `${sys.height + 8}px`;
+      if (sys.top < b.top || sys.bottom > b.bottom || n.left < b.left || n.right > b.right) {
+        el.scrollTo({ top: el.scrollTop + sys.top - b.top - 24, left: Math.max(0, el.scrollLeft + n.left - b.left - b.width / 3), behavior: 'smooth' });
+      }
+    });
+    return () => {
+      off();
+      clear();
+    };
+  }, [files, store]);
+
   const onClick = useCallback(
     (e: React.MouseEvent) => {
       const target = e.target as Element;
@@ -167,6 +226,7 @@ export function PreviewPane({ store }: { store: EditorStore }) {
         </span>
       </div>
       <div className="preview-body" ref={body} onClick={onClick} data-gen={gen} data-ms={status.ms?.toFixed(0)}>
+        <div ref={cursor} className="preview-cursor" data-testid="preview-cursor" aria-hidden />
         {files?.map((f, fi) => (
           <div key={fi} data-file={fi} className="preview-file">
             {multi && <div className="preview-file-name">{f.name}</div>}

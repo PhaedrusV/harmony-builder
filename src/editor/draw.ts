@@ -8,6 +8,7 @@ import { has, pc } from '../engine/pcset';
 import { displaySpelling, spellInKey } from '../engine/pitch';
 import { rowLabel, spanAt, spellNote } from '../engine/spelling';
 import type { Note, Song, Tick } from '../model/types';
+import { phraseParts, placeLyrics, type LyricPlacement } from '../engine/lyrics';
 import { laneAtY, xOf, type Geometry } from './geometry';
 import { partColor, type Palette } from './theme';
 
@@ -29,6 +30,8 @@ export interface DrawState {
   snap: Tick;
   dark: boolean;
   pal: Palette;
+  /** Time-range selection (loop / new lyric phrase). */
+  range: { start: Tick; end: Tick } | null;
 }
 
 /** Span whose chord tones are boxed / outlined: the selected note's, else the cursor's. */
@@ -104,6 +107,13 @@ export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st
       roundRect(ctx, x, g.laneTop[i]! + g.rowH * 0.2, w, g.rowH * 0.6, 5);
       ctx.fill();
     }
+  }
+
+  // time-range selection
+  if (st.range) {
+    const x0 = xOf(g, st.range.start);
+    ctx.fillStyle = st.dark ? 'rgba(120, 160, 255, 0.14)' : 'rgba(37, 99, 235, 0.09)';
+    ctx.fillRect(x0, v.sy, xOf(g, st.range.end) - x0, v.h);
   }
 
   // vertical lines: snap subdivisions, beats, bars
@@ -378,6 +388,134 @@ export function drawLane(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st
     }
     ctx.restore();
     hits.set(s.spanId, hit);
+  }
+  ctx.restore();
+  return hits;
+}
+
+// ---------------------------------------------------------------------------
+// Lyric lane (pinned bottom, §7: "lyrics show in a strip under the active part's notes")
+
+export const LYRIC_TOP = 16;
+export const LYRIC_LINE = 18;
+
+/** Verse numbers in use, ascending (one text line each). */
+export function verseLines(song: Song): number[] {
+  return [...new Set(song.lyricPhrases.map((p) => p.verse))].sort((a, b) => a - b);
+}
+
+/** Lane height: a bracket strip plus one line per verse; at least a 44 px touch target (§11). */
+export function lyricLaneHeight(song: Song): number {
+  return Math.max(44, LYRIC_TOP + Math.max(1, verseLines(song).length) * LYRIC_LINE + 4);
+}
+
+const placementCache = new WeakMap<SongAnalysis, LyricPlacement>();
+export function placementOf(a: SongAnalysis): LyricPlacement {
+  let p = placementCache.get(a);
+  if (!p) placementCache.set(a, (p = placeLyrics(a.song, a.index)));
+  return p;
+}
+
+export interface LyricHit {
+  phraseId: string;
+  x0: number;
+  x1: number;
+}
+
+export function drawLyricLane(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st: DrawState, height: number): LyricHit[] {
+  const { pal, song, analysis } = st;
+  const hits: LyricHit[] = [];
+  ctx.save();
+  ctx.fillStyle = pal.laneBg;
+  ctx.fillRect(0, 0, v.w, height);
+  ctx.translate(-v.sx, 0);
+  const t0 = v.sx / g.pxPerTick;
+  const t1 = (v.sx + v.w) / g.pxPerTick;
+  if (st.range) {
+    const x0 = xOf(g, st.range.start);
+    ctx.fillStyle = st.dark ? 'rgba(120, 160, 255, 0.16)' : 'rgba(37, 99, 235, 0.10)';
+    ctx.fillRect(x0, 0, xOf(g, st.range.end) - x0, height);
+  }
+  ctx.fillStyle = pal.barLine;
+  for (const m of g.measures) if (m.start >= t0 && m.start <= t1) ctx.fillRect(xOf(g, m.start), 0, 1, height);
+
+  const placement = placementOf(analysis);
+  const lines = verseLines(song);
+  const lineOf = new Map(lines.map((vn, i) => [vn, i]));
+  const active = st.activePartId;
+  const part = song.parts.find((p) => p.id === active);
+  const color = part ? partColor(part.color, st.dark) : pal.text;
+  ctx.textBaseline = 'middle';
+
+  // phrase brackets (phrases sung by the active part) with count warnings
+  for (const ph of song.lyricPhrases) {
+    if (!phraseParts(song, ph).includes(active)) continue;
+    const off = ph.offsetTicks ?? 0;
+    const a = ph.start + off;
+    const b = ph.end + off;
+    if (b < t0 || a > t1) continue;
+    const x0 = xOf(g, a) + 2;
+    const x1 = xOf(g, b) - 2;
+    hits.push({ phraseId: ph.id, x0, x1 });
+    const warn = placement.warnings.find((w) => w.phraseId === ph.id && w.partId === active);
+    ctx.strokeStyle = warn ? '#d0312d' : pal.spanBorder;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x0, 11);
+    ctx.lineTo(x0, 5);
+    ctx.lineTo(x1, 5);
+    ctx.lineTo(x1, 11);
+    ctx.stroke();
+    ctx.font = '600 10px system-ui, sans-serif';
+    let label = lines.length > 1 ? `v${ph.verse}` : '';
+    if (warn) label = `⚠ ${warn.syllables} syllables / ${warn.notes} notes${label ? ` · ${label}` : ''}`;
+    if (label) {
+      const w = ctx.measureText(label).width + 8;
+      ctx.fillStyle = pal.laneBg;
+      ctx.fillRect(x0 + 6, 0, w, 11);
+      ctx.fillStyle = warn ? '#d0312d' : pal.muted;
+      ctx.fillText(label, x0 + 10, 5.5);
+    }
+  }
+
+  // syllables under the active part's notes, one line per verse
+  ctx.font = '13px system-ui, -apple-system, Segoe UI, sans-serif';
+  /** Where the last syllable on each verse line ended: short notes push the next one right instead of overlapping. */
+  const lineEnd = new Map<number, number>();
+  for (const n of overlapping(analysis.index, active, t0 - 4 * 480, t1)) {
+    for (const ps of placement.byNote.get(n.id) ?? []) {
+      if (ps.partId !== active) continue;
+      const line = lineOf.get(ps.verse) ?? 0;
+      const y = LYRIC_TOP + line * LYRIC_LINE + LYRIC_LINE / 2;
+      const x0 = xOf(g, n.start) + 3;
+      const xe = xOf(g, n.start + n.dur) - 3;
+      if (ps.text !== null) {
+        const x = Math.max(x0, (lineEnd.get(line) ?? -Infinity) + 5);
+        const hyphen = ps.syllabic === 'begin' || ps.syllabic === 'middle';
+        ctx.fillStyle = pal.text;
+        ctx.fillText(ps.text, x, y);
+        const tw = ctx.measureText(ps.text).width;
+        lineEnd.set(line, x + tw);
+        if (hyphen) {
+          const hx = Math.max(x + tw + 3, (x + tw + xe) / 2);
+          ctx.fillStyle = pal.muted;
+          ctx.fillText('-', hx, y);
+          lineEnd.set(line, hx + ctx.measureText('-').width);
+        }
+        if (ps.extend === 'start') {
+          ctx.fillStyle = color;
+          ctx.fillRect(x + tw + 2, y + 6, Math.max(0, xe - x - tw - 2), 1.5);
+        }
+      } else if (ps.extend) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x0 - 6, y + 6, xe - x0 + 6, 1.5);
+      }
+    }
+  }
+  if (!song.lyricPhrases.length) {
+    ctx.fillStyle = pal.muted;
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('Lyrics: drag across empty cells (or here) to select a time range, then ✎ Lyrics', v.sx + 8, LYRIC_TOP + LYRIC_LINE / 2);
   }
   ctx.restore();
   return hits;

@@ -4,6 +4,7 @@ import * as A from '../state/actions';
 import { redo, setUi, undo, useEditor, type EditorStore } from '../state/store';
 import { partColor, resolveDark } from './theme';
 import { DURATIONS } from './keyboard';
+import { TransportControls } from './Transport';
 
 const SNAPS = [
   { t: PPQ / 4, label: '16th' },
@@ -31,6 +32,7 @@ export function Toolbar({ store, savedAt }: { store: EditorStore; savedAt: numbe
         </button>
         <span className="saved" aria-live="polite">{savedAt ? 'Saved' : ''}</span>
       </div>
+      <TransportControls store={store} />
       <div className="tb-group">
         <button className="tb" onClick={() => undo(store)} disabled={!canUndo} title={undoLabel ? `Undo ${undoLabel}` : 'Undo'} aria-label="Undo">
           ↶
@@ -95,7 +97,7 @@ export function Toolbar({ store, savedAt }: { store: EditorStore; savedAt: numbe
         <button className="tb" onClick={() => setUi(store, { pxPerBeat: Math.min(240, ui.pxPerBeat * 1.25) })} title="Zoom in" aria-label="Zoom in">
           +
         </button>
-        <button className={`tb ${ui.playOnEntry ? 'on' : ''}`} aria-pressed={ui.playOnEntry} onClick={() => setUi(store, { playOnEntry: !ui.playOnEntry })} title="Play notes as you enter them">
+        <button className={`tb ${ui.playOnEntry ? 'on' : ''}`} aria-pressed={ui.playOnEntry} onClick={() => setUi(store, { playOnEntry: !ui.playOnEntry })} title="Play notes and chords as you tap them">
           {ui.playOnEntry ? '🔈' : '🔇'}
         </button>
       </div>

@@ -8,8 +8,10 @@ import { spanAt } from '../engine/spelling';
 import type { Tick } from '../model/types';
 import * as A from '../state/actions';
 import { setUi, useEditor, type EditorStore } from '../state/store';
-import { previewPitch } from '../audio/preview';
-import { drawGrid, drawLabels, drawLane, type DrawState, type LaneHit, type View } from './draw';
+import { auditionSpan, onPlayhead, previewPitch, setLoop } from '../audio/player';
+import { measureAt } from '../engine/meter';
+import { positionLabel } from './labels';
+import { drawGrid, drawLabels, drawLane, drawLyricLane, lyricLaneHeight, placementOf, type DrawState, type LaneHit, type LyricHit, type View } from './draw';
 import { buildGeometry, LABEL_W, LANE_H, laneAtY, rowMidiAtY, tickAt, xOf, type Geometry } from './geometry';
 import { DARK, LIGHT, resolveDark } from './theme';
 import { ContextMenu, type MenuState } from './ContextMenu';
@@ -19,7 +21,8 @@ type Drag =
   | { kind: 'move' | 'resize'; noteId: string; key: string; x0: number; y0: number; start: Tick; end: Tick; midi: number; moved: boolean; lastMidi: number }
   | { kind: 'empty'; x0: number; y0: number; tick: Tick; midi: number; moved: boolean }
   | { kind: 'edge'; spanId: string; key: string; x0: number; end: Tick; moved: boolean }
-  | { kind: 'span'; spanId: string; x0: number; moved: boolean; badge: boolean; clientX: number; clientY: number };
+  | { kind: 'span'; spanId: string; x0: number; moved: boolean; badge: boolean; clientX: number; clientY: number }
+  | { kind: 'lyric'; x0: number; tick: Tick; moved: boolean; phraseId: string | null; clientX: number; clientY: number };
 
 let dragSeq = 0;
 const LONG_PRESS_MS = 500;
@@ -30,6 +33,9 @@ export function GridView({ store }: { store: EditorStore }) {
   const main = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLCanvasElement>(null);
   const lane = useRef<HTMLCanvasElement>(null);
+  const lyricLane = useRef<HTMLCanvasElement>(null);
+  const lyricHits = useRef<LyricHit[]>([]);
+  const heads = useRef<Array<HTMLDivElement | null>>([]);
   const geom = useRef<Geometry | null>(null);
   const laneHits = useRef<Map<string, LaneHit>>(new Map());
   const drag = useRef<Drag | null>(null);
@@ -45,6 +51,8 @@ export function GridView({ store }: { store: EditorStore }) {
   const theme = useEditor(store, (s) => s.ui.theme);
   const canHideAbove = useEditor(store, (s) => s.song.view?.revealedHigh !== undefined);
   const canHideBelow = useEditor(store, (s) => s.song.view?.revealedLow !== undefined);
+  const lyricH = useEditor(store, (s) => lyricLaneHeight(s.song));
+  const range = useEditor(store, (s) => s.ui.range);
 
   const draw = useCallback(() => {
     frame.current = 0;
@@ -52,7 +60,8 @@ export function GridView({ store }: { store: EditorStore }) {
     const mc = main.current;
     const lc = labels.current;
     const kc = lane.current;
-    if (!el || !mc || !lc || !kc || !sizer.current) return;
+    const yc = lyricLane.current;
+    if (!el || !mc || !lc || !kc || !yc || !sizer.current) return;
     const s = store.getState();
     const dark = resolveDark(s.ui.theme);
     const prev = geom.current;
@@ -110,11 +119,18 @@ export function GridView({ store }: { store: EditorStore }) {
       snap: s.ui.snap,
       dark,
       pal: dark ? DARK : LIGHT,
+      range: s.ui.range,
     };
     const view: View = { sx: el.scrollLeft, sy: el.scrollTop, w, h };
     drawGrid(fit(mc, w, h), g, view, st);
     drawLabels(fit(lc, LABEL_W, h), g, view, st, LABEL_W);
     laneHits.current = drawLane(fit(kc, w, LANE_H), g, view, st, LANE_H);
+    const lh = lyricLaneHeight(s.song);
+    lyricHits.current = drawLyricLane(fit(yc, w, lh), g, view, st, lh);
+    // count warnings for the active part (read by tests and assistive tech via the label)
+    const warns = placementOf(s.analysis).warnings.filter((x) => x.partId === s.ui.activePartId).length;
+    yc.dataset['warnings'] = String(warns);
+    yc.setAttribute('aria-label', warns ? `Lyrics: ${warns} phrase${warns === 1 ? '' : 's'} with syllable/note mismatches` : 'Lyrics');
   }, [store]);
 
   const schedule = useCallback(() => {
@@ -169,9 +185,26 @@ export function GridView({ store }: { store: EditorStore }) {
         const k = lane.current;
         if (!el || !g || !k) return null;
         const x = xOf(g, tick);
-        if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = Math.max(0, x - 80);
+        if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 20) {
+          el.scrollLeft = Math.max(0, x - 80);
+          draw();
+        }
         const r = k.getBoundingClientRect();
         return { x: r.left + x - el.scrollLeft, y: r.top + LANE_H * 0.62 };
+      },
+      lyricPoint(tick: Tick): { x: number; y: number } | null {
+        flush();
+        const el = scroller.current;
+        const g = geom.current;
+        const k = lyricLane.current;
+        if (!el || !g || !k) return null;
+        const x = xOf(g, tick);
+        if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 20) {
+          el.scrollLeft = Math.max(0, x - 80);
+          draw(); // the strip's tap targets follow the scroll now, not at the next frame
+        }
+        const r = k.getBoundingClientRect();
+        return { x: r.left + x - el.scrollLeft, y: r.top + r.height / 2 };
       },
     };
     const withBadge = {
@@ -228,6 +261,18 @@ export function GridView({ store }: { store: EditorStore }) {
   );
 
   // ---- helpers
+  /** Snap a dragged time range to the grid and make it the selection. */
+  const selectRange = (a: Tick, b: Tick): void => {
+    const s = store.getState();
+    const snap = s.ui.snap;
+    let start = A.snapTick(s.song, Math.min(a, b), snap, 'floor');
+    let end = A.snapTick(s.song, Math.max(a, b), snap, 'round');
+    if (end <= start) end = start + snap;
+    start = Math.max(0, start);
+    const cur = s.ui.range;
+    if (!cur || cur.start !== start || cur.end !== end) setUi(store, { range: { start, end } });
+  };
+
   const contentPoint = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
     const r = main.current!.getBoundingClientRect();
     const el = scroller.current!;
@@ -318,11 +363,15 @@ export function GridView({ store }: { store: EditorStore }) {
     const g = geom.current;
     if (!d || !g) return;
     const { x, y } = contentPoint(e);
-    if (d.kind === 'edge' || d.kind === 'span') return;
+    if (d.kind === 'edge' || d.kind === 'span' || d.kind === 'lyric') return;
     if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
     d.moved = true;
     clearLongPress();
     const s = store.getState();
+    if (d.kind === 'empty') {
+      selectRange(d.tick, tickAt(g, x));
+      return;
+    }
     if (d.kind === 'move') {
       const newStart = A.snapTick(s.song, d.start + tickAt(g, x - d.x0), s.ui.snap, 'round');
       const midi = rowMidiAtY(g, y) ?? d.midi;
@@ -342,9 +391,13 @@ export function GridView({ store }: { store: EditorStore }) {
     freeze.current = undefined;
     if (!d) return;
     const s = store.getState();
-    if (d.kind === 'empty' && !d.moved) {
+    if (d.kind === 'empty' && d.moved) {
+      const r = s.ui.range;
+      if (r) setUi(store, (ui) => ({ cursor: { tick: r.start, midi: ui.cursor.midi }, selectedNoteId: null }));
+    } else if (d.kind === 'empty' && !d.moved) {
       const start = A.snapTick(s.song, d.tick, s.ui.snap, 'floor');
       const partId = s.ui.activePartId;
+      if (s.ui.range) setUi(store, { range: null });
       if (!partId) return;
       A.addNote(store, { partId, start, midi: d.midi, dur: entryDuration(s.ui) });
       if (s.ui.playOnEntry) void previewPitch(d.midi);
@@ -397,6 +450,8 @@ export function GridView({ store }: { store: EditorStore }) {
         if (drag.current && !drag.current.moved) {
           drag.current = null;
           openSpanMenu(cx, cy, t);
+          // §8: long-press on a chord label plays what the parts actually sing
+          auditionSpan(store, sp.spanId, 'sounding');
         }
       }, LONG_PRESS_MS);
     }
@@ -427,7 +482,11 @@ export function GridView({ store }: { store: EditorStore }) {
       const anchor = { x: d.clientX, y: lane.current!.getBoundingClientRect().bottom + 4 };
       const sp = store.getState().analysis.spanById.get(d.spanId);
       if (d.badge) setUi(store, { badge: { spanId: d.spanId, ...anchor }, picker: null });
-      else setUi(store, { picker: { spanId: d.spanId, ...anchor }, badge: null });
+      else {
+        setUi(store, { picker: { spanId: d.spanId, ...anchor }, badge: null });
+        // §8: tapping a chord label plays its declared tones, close around C4
+        if (store.getState().ui.playOnEntry) auditionSpan(store, d.spanId, 'declared');
+      }
       // the focus (boxed chord tones) follows the clicked span: keep the selection only if it lies in that span
       if (sp)
         setUi(store, (ui) => {
@@ -460,8 +519,75 @@ export function GridView({ store }: { store: EditorStore }) {
     else setUi(store, (ui) => ({ cursor: { tick: ui.cursor.tick, midi: l.midi }, selectedNoteId: null }));
   };
 
+  // ---- lyric lane (§7): tap a phrase to edit it; drag to pick a time range for a new one
+  const lyricPoint = (e: { clientX: number; clientY: number }): { x: number } => {
+    const r = lyricLane.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left + scroller.current!.scrollLeft };
+  };
+  const onLyricDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    setMenu(null);
+    const g = geom.current;
+    if (!g) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { x } = lyricPoint(e);
+    const hit = lyricHits.current.find((h) => x >= h.x0 && x <= h.x1);
+    drag.current = { kind: 'lyric', x0: x, tick: tickAt(g, x), moved: false, phraseId: hit?.phraseId ?? null, clientX: e.clientX, clientY: e.clientY };
+  };
+  const onLyricMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const d = drag.current;
+    const g = geom.current;
+    if (!d || !g || d.kind !== 'lyric') return;
+    const { x } = lyricPoint(e);
+    if (!d.moved && Math.abs(x - d.x0) < 4) return;
+    d.moved = true;
+    selectRange(d.tick, tickAt(g, x));
+  };
+  const onLyricUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.kind !== 'lyric') return;
+    const s = store.getState();
+    const anchor = { x: d.clientX, y: lyricLane.current!.getBoundingClientRect().top };
+    const r = s.ui.range;
+    if (d.moved && r) setUi(store, (ui) => ({ cursor: { tick: r.start, midi: ui.cursor.midi }, selectedNoteId: null, lyricEdit: { phraseId: null, ...anchor } }));
+    else if (d.phraseId) setUi(store, { lyricEdit: { phraseId: d.phraseId, ...anchor } });
+    else if (r && d.tick >= r.start && d.tick < r.end) setUi(store, { lyricEdit: { phraseId: null, ...anchor } });
+    else if (r) setUi(store, { range: null });
+  };
+
+  // ---- playhead (§8): a line over the lane, the grid and the lyric lane; the view pages to follow it
+  useEffect(
+    () =>
+      onPlayhead((tick) => {
+        const g = geom.current;
+        const el = scroller.current;
+        const [inGrid, inLane, inLyrics] = heads.current;
+        if (tick === null || !g || !el) {
+          for (const h of heads.current) if (h) h.style.display = 'none';
+          return;
+        }
+        const x = xOf(g, tick);
+        if (!drag.current && (x - el.scrollLeft > el.clientWidth - 40 || x < el.scrollLeft)) el.scrollLeft = Math.max(0, x - 60);
+        const vx = x - el.scrollLeft;
+        const visible = vx >= 0 && vx <= el.clientWidth;
+        if (inGrid) {
+          inGrid.style.display = 'block';
+          inGrid.style.transform = `translateX(${x}px)`;
+        }
+        for (const h of [inLane, inLyrics]) {
+          if (!h) continue;
+          h.style.display = visible ? 'block' : 'none';
+          h.style.transform = `translateX(${vx}px)`;
+        }
+      }),
+    [],
+  );
+
+  const rangeLabel = (t: Tick, end = false): string => positionLabel(store.getState().analysis.measures, t, end);
+
   return (
-    <div className="grid-area">
+    <div className="grid-area" style={{ gridTemplateRows: `${LANE_H}px minmax(0, 1fr) ${lyricH}px` }}>
       <div className="corner">
         <button className="oct" title="Show one more octave above" aria-label="Show one more octave above" onClick={() => A.octaveToggle(store, 'above', true)}>
           ▲+
@@ -472,7 +598,10 @@ export function GridView({ store }: { store: EditorStore }) {
           </button>
         )}
       </div>
-      <canvas ref={lane} className="lane" onPointerDown={onLaneDown} onPointerMove={onLaneMove} onPointerUp={onLaneUp} onPointerCancel={onLaneUp} onContextMenu={onLaneContext} data-testid="chord-lane" />
+      <div className="lane-wrap">
+        <canvas ref={lane} className="lane" onPointerDown={onLaneDown} onPointerMove={onLaneMove} onPointerUp={onLaneUp} onPointerCancel={onLaneUp} onContextMenu={onLaneContext} data-testid="chord-lane" />
+        <div className="playhead" ref={(el) => void (heads.current[1] = el)} />
+      </div>
       <div className="labels-wrap">
         <canvas ref={labels} className="labels" onPointerDown={onLabelsDown} data-testid="row-labels" />
         <div className="oct-bottom">
@@ -498,8 +627,47 @@ export function GridView({ store }: { store: EditorStore }) {
             onContextMenu={onContext}
             data-testid="grid"
           />
+          <div className="playhead" ref={(el) => void (heads.current[0] = el)} data-testid="playhead" />
         </div>
       </div>
+      <div className="lyric-corner" title="Lyrics of the active part">
+        Lyrics
+      </div>
+      <div className="lyric-wrap">
+        <canvas
+          ref={lyricLane}
+          className="lyric-lane"
+          onPointerDown={onLyricDown}
+          onPointerMove={onLyricMove}
+          onPointerUp={onLyricUp}
+          onPointerCancel={onLyricUp}
+          data-testid="lyric-lane"
+        />
+        <div className="playhead" ref={(el) => void (heads.current[2] = el)} />
+      </div>
+      {range && (
+        <div className="range-bar" role="toolbar" aria-label="Selection" data-testid="range-bar">
+          <span>
+            {rangeLabel(range.start)} → {rangeLabel(range.end, true)}
+          </span>
+          <button className="tb" onClick={() => setLoop(store, true)} title="Loop this selection (L)">
+            ⟲ Loop
+          </button>
+          <button
+            className="tb"
+            onClick={(e) => {
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              setUi(store, { lyricEdit: { phraseId: null, x: r.left, y: r.bottom + 4 } });
+            }}
+            title="Add a lyric phrase over this selection"
+          >
+            ✎ Lyrics
+          </button>
+          <button className="tb" onClick={() => setUi(store, { range: null })} aria-label="Clear the selection" title="Clear the selection (Esc)">
+            ✕
+          </button>
+        </div>
+      )}
       {menu && <ContextMenu store={store} menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );

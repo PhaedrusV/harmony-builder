@@ -229,6 +229,7 @@ input[type='text'] {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  position: relative;
   padding: 12px 0 24px;
 }
 .preview-file-name {
@@ -275,6 +276,7 @@ input[type='text'] {
 
 /* grid */
 .grid-area {
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -659,4 +661,175 @@ kbd {
 }
 .tips li {
   margin-bottom: 6px;
+}
+
+/* playback (§8) */
+.transport .play {
+  min-width: 44px;
+  font-size: 15px;
+}
+.tempo input {
+  width: 4.6em;
+}
+.small {
+  font-size: 12px;
+}
+.lane-wrap {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  overflow: hidden;
+}
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #e0452b;
+  pointer-events: none;
+  display: none;
+  z-index: 2;
+  will-change: transform;
+}
+.mix-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-bottom: 12px;
+}
+.mix-table th,
+.mix-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+}
+.mix-table th:first-child,
+.mix-table td:first-child {
+  text-align: left;
+}
+.mix-table input {
+  width: 20px;
+  height: 20px;
+}
+.panel-body.mix .row {
+  margin: 10px 0;
+}
+.panel-body.mix .checks {
+  margin: 10px 0;
+}
+.hint.warn {
+  color: var(--danger);
+}
+
+/* lyrics (§7) */
+.lyric-corner {
+  grid-column: 1;
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bar);
+  border-right: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+}
+.lyric-wrap {
+  grid-column: 2;
+  grid-row: 3;
+  position: relative;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+}
+.lyric-lane {
+  display: block;
+  touch-action: none;
+  cursor: text;
+}
+.range-bar {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 6px 4px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+}
+.lyric-editor {
+  position: fixed;
+  z-index: 30;
+  width: min(440px, calc(100vw - 16px));
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lyric-editor textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font: 15px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip-row .chip {
+  min-height: 36px;
+}
+.counts {
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.counts .bad {
+  color: var(--danger);
+}
+.lyric-editor .actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.lyric-editor .actions .spacer {
+  flex: 1;
+}
+.lyric-editor details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.lyric-editor details .row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.page .hb-play {
+  fill: #e0452b;
+  color: #e0452b;
+}
+.preview-cursor {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(224, 69, 43, 0.7);
+  pointer-events: none;
+  display: none;
+  z-index: 3;
 }

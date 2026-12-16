@@ -1,4 +1,4 @@
-/** Harmony Builder editor (Versions B–C). */
+/** Harmony Builder editor (Versions B–D). */
 import { useCallback, useEffect, useState } from 'react';
 import { measureAt } from '../engine/meter';
 import { displaySpelling } from '../engine/pitch';
@@ -16,6 +16,10 @@ import { HelpPanel, PartsPanel, SettingsPanel, SongsPanel } from './Panels';
 import { PREVIEW_OPEN_KEY, Workspace } from './PreviewPane';
 import { resolveDark } from './theme';
 import { Toolbar } from './Toolbar';
+import { MixPanel } from './Transport';
+import { LyricEditor } from './LyricEditor';
+import { preloadAudio, setAudioStore, stop as stopPlayback } from '../audio/player';
+import { installAudioUnlock } from '../audio/unlock';
 
 /** One editor store for the page (exposed on window for the Playwright checks). */
 export const store: EditorStore = createEditorStore(newSong({ bars: 8 }));
@@ -25,6 +29,13 @@ try {
   /* storage unavailable */
 }
 (globalThis as { __harmony?: EditorStore }).__harmony = store;
+setAudioStore(store);
+// §8: unlock audio on the first gesture (iOS), then load Tone.js and the samples in the background
+installAudioUnlock(preloadAudio);
+// a different song stops playback
+store.subscribe((s, p) => {
+  if (s.song.id !== p.song.id) stopPlayback();
+});
 
 function StatusBar({ store }: { store: EditorStore }) {
   const s = useEditor(store, (x) => x);
@@ -71,6 +82,7 @@ export function App() {
   const panel = useEditor(store, (s) => s.ui.panel);
   const picker = useEditor(store, (s) => s.ui.picker);
   const badge = useEditor(store, (s) => s.ui.badge);
+  const lyricEdit = useEditor(store, (s) => s.ui.lyricEdit);
   const theme = useEditor(store, (s) => s.ui.theme);
   const reloadPresets = useCallback(() => void P.listUserPresets().then(setUserPresets).catch(() => {}), []);
 
@@ -142,6 +154,8 @@ export function App() {
       {panel === 'settings' && <SettingsPanel store={store} />}
       {panel === 'help' && <HelpPanel store={store} />}
       {panel === 'export' && <ExportPanel store={store} />}
+      {panel === 'mix' && <MixPanel store={store} />}
+      {lyricEdit && <LyricEditor key={`${lyricEdit.phraseId ?? 'new'}:${lyricEdit.x}:${lyricEdit.y}`} store={store} />}
     </div>
   );
 }

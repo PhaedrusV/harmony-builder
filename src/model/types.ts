@@ -214,6 +214,19 @@ export interface SongView {
   showAllChromatic?: boolean;
   /** Export dialog / preview settings (§9.3); absent fields take defaults. */
   export?: Partial<ExportSettings>;
+  /** Playback mix (§8): mute, solo, learning mode, sound. Absent fields take defaults. */
+  playback?: Partial<PlaybackMix>;
+}
+
+/** Playback mix (§8), saved with the song like the export settings (not undoable). */
+export interface PlaybackMix {
+  muted: Id[];
+  solo: Id[];
+  /** Learning mode: this part at 100 %, every other part at `learnLevel`. null = off. */
+  learnPartId: Id | null;
+  /** 0…1 amplitude for the other parts in learning mode (default 0.3). */
+  learnLevel: number;
+  sound: 'ooh' | 'synth';
 }
 
 /** Export dialog settings (§9.3). The live preview renders with the same settings. */

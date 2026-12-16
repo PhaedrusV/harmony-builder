@@ -8,6 +8,7 @@ import { spellNote } from '../engine/spelling';
 import { NCT_KINDS, type NctKind, type Tick } from '../model/types';
 import * as A from '../state/actions';
 import { setUi, useEditor, type EditorStore } from '../state/store';
+import { auditionSpan } from '../audio/player';
 
 export type MenuState =
   | { kind: 'note'; noteId: string; spanId: string | null; tick: Tick; x: number; y: number }
@@ -65,7 +66,7 @@ export function ContextMenu({ store, menu, onClose }: { store: EditorStore; menu
     f();
     onClose();
   };
-  const pos = placeInWindow(menu.x, menu.y, 260, menu.kind === 'note' ? 330 : 200);
+  const pos = placeInWindow(menu.x, menu.y, 260, menu.kind === 'note' ? 330 : 290);
   let body: React.ReactNode = null;
 
   if (menu.kind === 'note') {
@@ -150,6 +151,12 @@ export function ContextMenu({ store, menu, onClose }: { store: EditorStore; menu
     body = (
       <>
         <div className="menu-head">Chord span · {sa?.label || '—'}</div>
+        <button className="menu-item" onClick={run(() => auditionSpan(store, sp.id, 'declared'))}>
+          ▶ Play the chord
+        </button>
+        <button className="menu-item" onClick={run(() => auditionSpan(store, sp.id, 'sounding'))}>
+          ▶ Play what the parts sing
+        </button>
         <button className="menu-item" onClick={run(() => setUi(store, { picker: { spanId: sp.id, x: menu.x, y: menu.y }, badge: null }))}>
           Pick chord…
         </button>

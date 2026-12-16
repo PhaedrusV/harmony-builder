@@ -4,10 +4,11 @@ A browser app for writing vocal harmony fast: enter a melody, lay chords over
 it, write harmony parts on a piano-roll grid that highlights chord tones, and
 export engraved sheet music (PDF / MusicXML).
 
-**Status: Version C**: the grid editor (Version B) plus a live notation
-preview and export: vector PDF, MusicXML and the project file, in three
-layouts (one staff per part, close score, individual part sheets). Next: D
-playback and lyrics, E touch polish, suggestion mode and warnings.
+**Status: Version D**: the grid editor (Version B), live notation preview and
+PDF / MusicXML export (Version C), plus playback (learning mode, mute/solo,
+loop, metronome, chord taps) and lyrics (typed per time range, per part, with
+syllable/note count warnings and "duplicate to part at offset" for rounds).
+Next: E touch polish, suggestion mode and warnings.
 
 ## Requirements
 
@@ -18,6 +19,7 @@ playback and lyrics, E touch polish, suggestion mode and warnings.
 | Git | recent (tested with 2.43) | cloning — the repository uses SHA-256 object IDs, which old Gits cannot read |
 | `xmllint` (libxml2) | any | optional: MusicXML schema checks in `npm test` |
 | Playwright's Chromium | matching `@playwright/test` 1.63 | optional: `npm run e2e` |
+| `pdftotext` (poppler) | any | optional: the lyric text checks on exported PDFs in `npm run e2e` |
 
 Tested with Node 22.23.5, npm 10.9.9 and Git 2.43 on Linux. The editor itself
 needs a browser with IndexedDB, Pointer Events, canvas, Web Audio and module
@@ -32,13 +34,18 @@ If you already have a copy, from inside the `harmony-builder` folder:
 git pull                            # fetch the new version
 npm ci                              # install exactly the dependencies it needs
 npm test                            # unit tests (about 2 s)
-npm run e2e                         # browser tests (about 10 s)
+npm run e2e                         # browser tests (about 25 s)
 npm run dev                         # then open http://localhost:5173/
 ```
 
 Run `npm ci` after every pull: versions can add dependencies (Version C added
-`jspdf` and `svg2pdf.js`). If `npm run e2e` says Chromium is missing, run
-`npx playwright install chromium` once.
+`jspdf` and `svg2pdf.js`; Version D added none). If `npm run e2e` says
+Chromium is missing, run `npx playwright install chromium` once.
+
+To try Version D: open **Songs…** (the song title, top left) → **Examples** →
+“Jesus Loves Me”, press **Space** (or ▶) and pick a part under **Learn**. Then
+try the example “Row, Row, Row Your Boat”, tap a voice’s words in the
+**Lyrics** strip under the grid, and look at the preview.
 
 ## Install
 
@@ -93,6 +100,41 @@ these settings, and they are saved with the song. Downloads:
 - **MusicXML** (`.musicxml`, MusicXML 4.0); part sheets come as a zip.
 - **Project file** (`.harmony.json`), the same as Songs → Save.
 
+**Playback.** ▶ or **Space** plays from the cursor; it stops by itself at the
+end. Drag across empty cells (or along the Lyrics strip) to select a time
+range; **⟲** or **L** loops it (or the cursor's measure when nothing is
+selected) and starts playback if it was stopped. Tempo (in quarter notes, as
+printed in the score) is part of the song and undoes; the metronome accents
+each full measure's downbeat. A red playhead runs through the grid, the chord
+lane and the Lyrics strip; in the preview the sounding notes turn red and a
+line marks them, and both follow the music.
+
+- **Learn** (toolbar): one part at full level, the others quieter. **Mix…**
+  sets that level (default 30%, as amplitude: about 10 dB quieter), mute and
+  solo per part, and the sound: “ooh” voice samples or a soft synth. The mix
+  is saved with the song and doesn't go into undo.
+- **Chord lane:** tapping a chord label opens the picker and plays the chord
+  as declared, voiced close around middle C. A long-press (touch) or
+  right-click opens the span menu, which plays what the parts actually sing at
+  the span's start (“▶ Play what the parts sing”) or the declared chord.
+- Entering a note plays its pitch (the 🔈 toggle turns that off).
+- **iPhone / iPad:** audio starts on your first tap or key press (iOS
+  requires that). The ring/silent switch, or silent mode in Control Center,
+  also mutes web audio; the Mix panel says so on those devices.
+
+**Lyrics.** Select a time range, then **✎ Lyrics** in the bar that appears (or
+drag along the Lyrics strip, which opens the editor directly). Type the
+syllables, splitting words with `-` (`Je-sus`) and holding a syllable over
+extra notes with `_` (one per note). Tick **All** or the parts that sing it.
+The editor counts syllables against note onsets per part, and the strip draws
+a red bracket with the counts when they don't match. Tap a phrase in the strip
+to edit, move (“Use selection”), delete it, or **Duplicate phrase to part at
+offset…** (N measures or beats later), which is how a round is entered: type
+it once for the first voice and copy it to the others. The strip shows the
+active part's syllables; the export rules are those of Version A (a phrase
+that several parts in one staff sing with the same rhythm prints once;
+otherwise each voice gets its own named line).
+
 Songs are saved in the browser, not on disk: IndexedDB database
 `harmony-builder`, plus the localStorage keys `harmony-builder.lastSong` (the
 song to reopen) and `harmony-builder.recentChords` (the picker's recents).
@@ -106,8 +148,8 @@ browser's developer tools.
 
 ```sh
 npm run typecheck   # tsc over src, tests, e2e and the configs
-npm test            # Vitest: 98 tests in 6 files, about 2 s
-npm run e2e         # Playwright: builds the app and drives it in headless Chromium, about 10 s
+npm test            # Vitest: 120 tests in 8 files, about 2 s
+npm run e2e         # Playwright: builds the app and drives it in headless Chromium, about 25 s
 ```
 
 To run all three before a commit: `npm run typecheck && npm test && npm run e2e`.
@@ -121,9 +163,11 @@ What `npm test` covers (`tests/`):
 | `store.test.ts` | undo/redo consistency, one undo step per drag, note editing, the §13 fixture entered through the edit actions, parts and presets, visible rows and octave toggles, quick chords, an edit-time budget on 8 parts × 128 bars |
 | `musicxml.test.ts` | the MusicXML generator: metric splitting, fixture and TTBB stress exports, each validated against the MusicXML 4.0 XSD in `tests/schema/` and rendered with Verovio in Node |
 | `output.test.ts` | export settings → MusicXML options and Verovio page/scale/margins, the zip writer (CRC-32 check value; `unzip -t` when installed), preview note ids surviving Verovio in every layout, the title sizing, PDF text helpers |
-| `purity.test.ts` | `src/engine`, `src/model` and `src/export` import nothing but `tonal` and never touch the DOM |
+| `playback.test.ts` | the playback schedule (pure, `src/playback`): mute/solo/learning levels, tied notes merged, windows, metronome clicks in 4/4, 6/8 and with a pickup, close voicings for chord taps, the notes sounding in a span; lyric edit actions with undo; tempo coalescing |
+| `lyrics.test.ts` | the Version D lyric export test: the four-voice round (“Row, Row, Row Your Boat”) in all three layouts, the same round built with “duplicate to part at offset”, Verovio engraving all 108 syllables, and the §13 fixture's per-part lyrics |
+| `purity.test.ts` | `src/engine`, `src/model`, `src/export` and `src/playback` import nothing but `tonal` and never touch the DOM |
 
-Without `xmllint`, `npm test` reports `91 passed | 7 skipped`. The seven tests
+Without `xmllint`, `npm test` reports `113 passed | 7 skipped`. The seven tests
 that query or validate the XML are skipped, and the other tests skip their
 schema check. Everything else still runs.
 
@@ -135,7 +179,8 @@ npm test -- tests/golden.test.ts      # one file
 npm test -- -t "flip offers"          # tests whose name matches
 ```
 
-`npm run e2e` builds the app, serves it on port 4174 and runs two files.
+`npm run e2e` builds the app, serves it on port 4174 and runs three files
+(7 tests).
 Each run gets fresh browser storage, so it never sees your saved songs.
 
 - `e2e/editor.spec.ts` enters the §13 fixture by hand. It clicks the notes onto
@@ -148,6 +193,19 @@ Each run gets fresh browser storage, so it never sees your saved songs.
   file names, zip contents, MusicXML parts. A second test opens a four-part
   CΔ7 song from a project file and checks the Δ reaches the PDF, A4 paper,
   and that tapping a note in the preview selects it in the grid.
+- `e2e/playback.spec.ts` (Version D): the §13 fixture played in learning mode
+  with Space. It checks the engine's log of every note started (part, pitch,
+  tick, start time and length within 2 ms, level 1 for the melody and 0.3 for
+  the harmony), the playheads in the grid and the preview, and the stop at the
+  end; then offline renders measure the sound itself (melody unchanged, harmony
+  at 0.30 of its level, for both sounds). Also: a range selected by dragging,
+  looped with L, with the metronome; a chord-label tap (C → C4 E4 G4), the
+  “play what the parts sing” menu, a real touch long-press, and the iPad
+  silent-switch note. The last test deletes the round's lyrics, types them for
+  Voice 1 (checking the count warning), duplicates them to Voices 2–4 at 2, 4
+  and 6 measures, and checks the exported MusicXML in all three layouts
+  (each voice's words under its own part, entering in measures 1, 3, 5, 7)
+  and the PDFs' text (skipped without `pdftotext`).
 
 Useful variants:
 
@@ -172,7 +230,10 @@ go to `test-results/`, which git ignores.
 - **`Executable doesn't exist`** from Playwright: its Chromium isn't installed.
   Run `npx playwright install chromium`. Run it again after upgrading
   `@playwright/test`, because each version expects its own browser build.
-- **`6 skipped`** in `npm test`: `xmllint` isn't on your `PATH` (see Install).
+- **`7 skipped`** in `npm test`: `xmllint` isn't on your `PATH` (see Install).
+- **No sound** in the browser: check the tab isn't muted and, on iPhone/iPad,
+  the ring/silent switch. “No audio” in the toolbar means the browser refused
+  to start Web Audio; its message is in the tooltip.
 - **`EBADENGINE`** warnings or odd Vitest/Vite errors: check `node --version`
   against the table above.
 - **`git clone` fails at once** on an older system: the repository uses
@@ -218,6 +279,31 @@ MuseScore 3.2 draws the title and subtitle on top of each other; it ignores
 the credit positions. MuseScore 4 places them with its own text styles (its
 importer uses the positions only to tell header from footer).
 
+## Audio notes
+
+- **Samples.** The “ooh” sound is the “Ohh Voices” preset (General MIDI
+  program 54) from the FluidR3 GM SoundFont by Frank Wen, MIT licence
+  (`src/audio/samples/FluidR3-LICENSE.txt`). `scripts/extract-ooh-samples.py`
+  (Python + numpy) extracts six zones (roots C3–F♯5, 48–78) from
+  `FluidR3_GM.sf2` as shipped in Debian's `fluid-soundfont-gm` 3.1-5.3
+  (sha256 in the script), mixes them to mono, keeps the SoundFont's loop
+  points, and matches their loop levels. Total 543 KB of WAV, loaded with the
+  audio engine on your first tap, not at page load. Zones keep the
+  SoundFont's key ranges: each covers its root and the five semitones above,
+  re-pitched to the note and looping while held. Notes below C3 (low basses)
+  use the C3 zone pitched down, which sounds darker the lower they go.
+- Tone.js's `Sampler` has no loop points, so notes are `ToneBufferSource`s
+  with the SoundFont's loop, a 12 ms attack and 220 ms release.
+- Playback is scheduled from the song model (§8), not from the notation; ties
+  merge into one held note. Tone.js and the samples are a separate 242 KB
+  chunk (61 KB gzipped).
+- Tone.js 15.1.22 can call a scheduled event twice when one of its scheduling
+  windows ends within a millionth of a tick after the event; the tests caught a
+  doubled note about once in 50 runs. Each event now ignores a second call at
+  the same moment (`oncePerTime` in `src/audio/engine.ts`).
+- Levels: four voices at full level are mixed 3 dB lower than one or two (the
+  limiter alone let a four-part round clip).
+
 ## Layout
 
 ```
@@ -236,8 +322,14 @@ src/engine/     Theory engine (§5): pure TS, depends only on `tonal`
 src/state/      Zustand store; Immer patches for undo/redo (one entry per drag);
                 edit actions; IndexedDB autosave, song list, .harmony.json files
 src/editor/     the editor UI: canvas grid, chord lane, row labels, picker,
-                context menus, keyboard map, parts / song / songs panels
-src/audio/      note preview on entry (Tone.js, loaded lazily)
+                context menus, keyboard map, parts / song / songs panels,
+                transport + mix panel, Lyrics strip + lyric editor
+src/playback/   playback schedule (§8): pure, like the engine; mix levels,
+                sounding events, metronome clicks, chord-tap voicings
+src/audio/      unlock.ts (audio context on the first gesture), player.ts (the
+                UI's play/stop/loop/audition facade, loaded with the app),
+                engine.ts (Tone.js graph and transport, loaded lazily),
+                samples/ (“ooh” WAVs + manifest + licence)
 src/export/     MusicXML 4.0 generator (§9.1): three layouts; export settings
                 (settings.ts: page, scale, Verovio options); zip writer (zip.ts)
 src/output/     Verovio render worker + client, SVG → PDF (jsPDF + svg2pdf.js),
@@ -245,8 +337,10 @@ src/output/     Verovio render worker + client, SVG → PDF (jsPDF + svg2pdf.js)
                 WOFF2 for the preview) and its licence
 src/preview/    lazy main-thread Verovio loader (engine demo; worker fallback)
 src/demo/       Version A demo page
-tests/          golden.test.ts = §13; engine, store, MusicXML, output, purity tests
-e2e/            Playwright: editor smoke test, export test
+tests/          golden.test.ts = §13; engine, store, MusicXML, output, playback,
+                lyrics, purity tests
+e2e/            Playwright: editor smoke test, export test, playback + lyrics test
+scripts/        extract-ooh-samples.py (rebuilds src/audio/samples from the SF2)
 docs/sketch.jpg grid-layout reference sketch (§4.1–4.3), upright, metadata stripped
 ```
 
@@ -255,6 +349,8 @@ docs/sketch.jpg grid-layout reference sketch (§4.1–4.3), upright, metadata st
 - `tonal`, `zustand`, `immer` — MIT
 - `idb` — ISC
 - `tone` — MIT
+- “Ohh Voices” samples (`src/audio/samples/`, from FluidR3 GM by Frank Wen) —
+  MIT, licence text alongside
 - `verovio` — LGPL-3.0, used as an unmodified npm dependency, loaded lazily
 - `jspdf`, `svg2pdf.js` — MIT, loaded on first export. Their own dependencies
   are MIT except `pako` (MIT and Zlib) and jsPDF's optional `dompurify`

@@ -8,7 +8,7 @@ import type { Tick } from '../model/types';
 import { PPQ } from '../model/types';
 import * as A from '../state/actions';
 import { redo, setUi, undo, type EditorStore, type UiState } from '../state/store';
-import { previewPitch } from '../audio/preview';
+import { previewPitch, setLoop, togglePlay, transport } from '../audio/player';
 
 export const DURATIONS: Array<{ key: string; ticks: Tick; label: string; name: string }> = [
   { key: 'q', ticks: PPQ / 4, label: '𝅘𝅥𝅯', name: '16th' },
@@ -26,8 +26,8 @@ export interface KeyHelp {
 }
 
 export const KEY_HELP: KeyHelp[] = [
-  { keys: 'Space', action: 'Play / stop from the cursor (Version D)' },
-  { keys: 'L', action: 'Loop the selection (Version D)' },
+  { keys: 'Space', action: 'Play / stop from the cursor' },
+  { keys: 'L', action: 'Loop the selection (drag across empty cells to select a time range; no selection: the current measure)' },
   { keys: '↑ / ↓', action: 'Move the selected note one diatonic step (no selection: move the cursor row)' },
   { keys: '⇧↑ / ⇧↓', action: 'Move the selected note one chromatic step' },
   { keys: '← / →', action: 'Move the selected note (or the cursor) by one snap' },
@@ -91,7 +91,7 @@ export function handleKey(store: EditorStore, e: KeyboardEvent): boolean {
     return true;
   }
   if (k === 'Escape') {
-    setUi(store, { selectedNoteId: null, picker: null, badge: null, panel: ui.panel === 'help' ? null : ui.panel });
+    setUi(store, { selectedNoteId: null, picker: null, badge: null, range: null, lyricEdit: null, panel: ui.panel === 'help' ? null : ui.panel });
     return true;
   }
   if (k === '?') {
@@ -185,9 +185,12 @@ export function handleKey(store: EditorStore, e: KeyboardEvent): boolean {
       return true;
     }
     case ' ':
+      togglePlay(store);
+      return true;
     case 'l':
     case 'L':
-      return true; // playback arrives in Version D
+      setLoop(store, !transport.getState().loop);
+      return true;
     default:
       return false;
   }

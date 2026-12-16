@@ -5,6 +5,7 @@ import { displaySpelling } from '../engine/pitch';
 import { Note as TNote } from 'tonal';
 import { barbershopStress } from '../model/fixtures/barbershopStress';
 import { jesusLovesMe } from '../model/fixtures/jesusLovesMe';
+import { rowYourBoat } from '../model/fixtures/rowYourBoat';
 import { makeId } from '../model/factory';
 import { newSong } from '../model/newSong';
 import { PRESETS, presetFromParts, type Preset } from '../model/presets';
@@ -220,6 +221,9 @@ export function SongsPanel({ store, userPresets }: { store: EditorStore; userPre
           </button>
           <button className="chip" onClick={() => example(barbershopStress)}>
             Barbershop TTBB stress test
+          </button>
+          <button className="chip" onClick={() => example(rowYourBoat)}>
+            “Row, Row, Row Your Boat” (4-part round)
           </button>
         </div>
       </section>
@@ -558,8 +562,21 @@ export function HelpPanel({ store }: { store: EditorStore }) {
         <li>Click an empty cell: add a note in the active part (current duration, snapped). Alt-click adds even on top of another part’s note.</li>
         <li>Drag a note to move it; drag its right edge to resize. Click another part’s note to select it and make that part active.</li>
         <li>Right-click (long-press on touch): NCT tag, accept/reject an auto suggestion, flip spelling, split, delete.</li>
-        <li>Chord lane: click a span to pick a chord; drag a span’s right edge to resize; right-click to split, merge or clear. “picked X” lists the notes responsible.</li>
+        <li>Chord lane: click a span to pick a chord (it also plays the chord, voiced around middle C); long-press plays what the parts actually sing. Drag a span’s right edge to resize; right-click to split, merge, clear or play. “picked X” lists the notes responsible.</li>
         <li>Row labels: ▸ expands a chromatic row, ▾ collapses it. ▲+ / ▼+ reveal another octave.</li>
+        <li>Drag across empty cells (or along the Lyrics strip) to select a time range. The bar that appears loops it (⟲) or adds lyrics to it (✎).</li>
+      </ul>
+      <h3>Playback</h3>
+      <ul className="tips">
+        <li>▶ (or Space) plays from the cursor. ⟲ Loop (or L) repeats the selected range, or the cursor’s measure.</li>
+        <li>Learn: pick a part to hear it at full level and the others quieter; Mix… sets that level, mute and solo, and the sound.</li>
+        <li>iPhone and iPad: the ring/silent switch can mute web audio. If you hear nothing, flip it to ring.</li>
+      </ul>
+      <h3>Lyrics</h3>
+      <ul className="tips">
+        <li>Type syllables split with “-” (Je-sus). Each “_” holds the previous syllable over one more note (melisma).</li>
+        <li>Tick All or the parts that sing the phrase. A red bracket in the Lyrics strip means its syllables and notes don’t match; the editor shows the counts per part.</li>
+        <li>Rounds: open a phrase and use “Duplicate phrase to part at offset…”.</li>
       </ul>
     </Panel>
   );

@@ -7,9 +7,10 @@ import { lofOf, spellingAtLof, pcOfSpelling } from '../engine/pitch';
 import { pc } from '../engine/pcset';
 import { toggleChromaticRow, toggleOctave, rowVisibility, visibleRange } from '../engine/rows';
 import { spellNote } from '../engine/spelling';
+import { duplicatePhrase } from '../engine/lyrics';
 import { makeId } from '../model/factory';
 import { PART_COLORS, partsFromPreset, type Preset } from '../model/presets';
-import type { ChordSpan, DeclaredChord, ExportSettings, KeySpan, Mode, NctKind, Note, Part, Song, SongSettings, Tick } from '../model/types';
+import type { ChordSpan, DeclaredChord, ExportSettings, KeySpan, Mode, NctKind, Note, Part, PlaybackMix, Song, SongSettings, Tick } from '../model/types';
 import { NCT_KINDS, PPQ } from '../model/types';
 import { closeCoalesce, edit, editView, setUi, type EditorStore } from './store';
 
@@ -557,4 +558,77 @@ export { rowVisibility, visibleRange };
 export function setExportSettings(store: EditorStore, change: Partial<ExportSettings>): void {
   const s = store.getState().song;
   editView(store, { view: { ...s.view, export: { ...s.view?.export, ...change } } });
+}
+
+// ---------------------------------------------------------------------------
+// Lyrics (§7)
+
+export interface LyricDraft {
+  start: Tick;
+  end: Tick;
+  text: string;
+  partIds: string[] | 'all';
+  verse: number;
+}
+
+function cleanLyric<T extends Partial<LyricDraft>>(d: T): T {
+  const out = { ...d };
+  if (out.text !== undefined) out.text = out.text.replace(/\s+/g, ' ').trim();
+  if (out.verse !== undefined) out.verse = Math.max(1, Math.min(9, Math.round(out.verse)));
+  if (out.start !== undefined) out.start = Math.max(0, out.start);
+  return out;
+}
+
+/** Add a lyric phrase over a time range. Returns its id. */
+export function addLyricPhrase(store: EditorStore, draft: LyricDraft): string {
+  const id = makeId('lp');
+  const d0 = cleanLyric(draft);
+  if (d0.end <= d0.start) throw new Error('A lyric phrase needs a time range');
+  edit(store, 'add lyrics', (d) => {
+    d.lyricPhrases.push({ id, ...d0 });
+  });
+  return id;
+}
+
+export function updateLyricPhrase(store: EditorStore, phraseId: string, change: Partial<LyricDraft>): void {
+  const c = cleanLyric(change);
+  edit(store, 'edit lyrics', (d) => {
+    const p = d.lyricPhrases.find((x) => x.id === phraseId);
+    if (!p) return;
+    Object.assign(p, c);
+    if (p.end <= p.start) p.end = p.start + PPQ;
+  });
+}
+
+export function deleteLyricPhrase(store: EditorStore, phraseId: string): void {
+  edit(store, 'delete lyrics', (d) => {
+    d.lyricPhrases = d.lyricPhrases.filter((x) => x.id !== phraseId);
+  });
+}
+
+/** "Duplicate phrase to part at offset…" (§7: rounds and staggered entries). Returns the copy's id. */
+export function duplicateLyricPhrase(store: EditorStore, phraseId: string, partId: string, offsetTicks: Tick): string | null {
+  const src = store.getState().song.lyricPhrases.find((x) => x.id === phraseId);
+  if (!src || src.start + offsetTicks < 0) return null;
+  const copy = duplicatePhrase(src, partId, offsetTicks);
+  edit(store, 'duplicate lyrics', (d) => {
+    d.lyricPhrases.push(copy);
+  });
+  return copy.id;
+}
+
+// ---------------------------------------------------------------------------
+// Playback mix (§8): saved with the song, not undoable (like the export settings)
+
+export function setPlaybackMix(store: EditorStore, change: Partial<PlaybackMix>): void {
+  const s = store.getState().song;
+  editView(store, { view: { ...s.view, playback: { ...s.view?.playback, ...change } } });
+}
+
+/** Tempo is part of the song (it is printed in the score), so it undoes. */
+export function setTempo(store: EditorStore, bpm: number): void {
+  const t = Math.round(Math.min(300, Math.max(20, bpm)));
+  edit(store, 'tempo', (d) => {
+    d.tempoBpm = t;
+  }, { coalesce: 'tempo' });
 }

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ALLOWED = new Set(['tonal']);
-const ROOTS = ['src/engine', 'src/model', 'src/export'];
+const ROOTS = ['src/engine', 'src/model', 'src/export', 'src/playback'];
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {

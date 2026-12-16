@@ -37,12 +37,16 @@ export interface UiState {
   rowHeight: number;
   playOnEntry: boolean;
   theme: Theme;
-  panel: null | 'help' | 'parts' | 'songs' | 'settings' | 'export';
+  panel: null | 'help' | 'parts' | 'songs' | 'settings' | 'export' | 'mix';
   /** Notation preview pane shown (§9.2). */
   preview: boolean;
   /** Open chord picker / "picked X" popover, with its screen anchor. */
   picker: { spanId: string; x: number; y: number } | null;
   badge: { spanId: string; x: number; y: number } | null;
+  /** Time-range selection (drag across empty grid cells): loop range, new lyric phrase. */
+  range: { start: Tick; end: Tick } | null;
+  /** Open lyric editor: an existing phrase, or a new one over `range`. */
+  lyricEdit: { phraseId: string | null; x: number; y: number } | null;
 }
 
 export interface HistoryEntry {
@@ -83,6 +87,8 @@ export const defaultUi = (song: Song): UiState => ({
   preview: true,
   picker: null,
   badge: null,
+  range: null,
+  lyricEdit: null,
 });
 
 export function createEditorStore(song: Song) {
