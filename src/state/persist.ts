@@ -8,6 +8,7 @@ import type { Preset } from '../model/presets';
 import { parseSong, serializeSong } from '../model/schema';
 import type { Song } from '../model/types';
 import type { EditorStore } from './store';
+import { safeFileName } from '../export/settings';
 
 export interface SongRecord {
   id: string;
@@ -138,7 +139,7 @@ export function downloadSongFile(song: Song): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${(song.title || 'Untitled').replace(/[\\/:*?"<>|]+/g, '_')}.harmony.json`;
+  a.download = `${safeFileName(song.title)}.harmony.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();

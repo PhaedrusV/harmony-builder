@@ -38,6 +38,8 @@ export function GridView({ store }: { store: EditorStore }) {
   const frame = useRef(0);
   /** set by wheel zoom: keep this tick under this x (relative to the scroller) */
   const zoomAnchor = useRef<{ tick: Tick; px: number } | null>(null);
+  /** Bring the selected note's row into view at the next draw (selection made elsewhere, e.g. the preview). */
+  const revealSel = useRef(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const theme = useEditor(store, (s) => s.ui.theme);
@@ -74,6 +76,15 @@ export function GridView({ store }: { store: EditorStore }) {
     if (zoomAnchor.current) {
       el.scrollLeft = Math.max(0, xOf(g, zoomAnchor.current.tick) - zoomAnchor.current.px);
       zoomAnchor.current = null;
+    }
+    if (revealSel.current) {
+      revealSel.current = false;
+      const sel = s.ui.selectedNoteId ? s.song.notes.find((n) => n.id === s.ui.selectedNoteId) : undefined;
+      const i = sel ? g.laneOfMidi.get(sel.midi) : undefined;
+      if (i !== undefined) {
+        const y = g.laneTop[i]! + g.laneH[i]! / 2;
+        if (y < el.scrollTop + 10 || y > el.scrollTop + el.clientHeight - 20) el.scrollTop = Math.max(0, y - el.clientHeight / 2);
+      }
     }
     const w = el.clientWidth;
     const h = el.clientHeight;
@@ -203,6 +214,7 @@ export function GridView({ store }: { store: EditorStore }) {
       store.subscribe((s, p) => {
         if (s.ui.cursor === p.ui.cursor && s.ui.selectedNoteId === p.ui.selectedNoteId) return;
         if (drag.current) return;
+        if (s.ui.selectedNoteId && s.ui.selectedNoteId !== p.ui.selectedNoteId) revealSel.current = true;
         const el = scroller.current;
         const g = geom.current;
         if (!el || !g) return;

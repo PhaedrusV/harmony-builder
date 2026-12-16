@@ -212,4 +212,22 @@ export interface SongView {
   revealedHigh?: Midi;
   /** Toolbar toggle: show all 12 pitch-class rows. */
   showAllChromatic?: boolean;
+  /** Export dialog / preview settings (§9.3); absent fields take defaults. */
+  export?: Partial<ExportSettings>;
+}
+
+/** Export dialog settings (§9.3). The live preview renders with the same settings. */
+export interface ExportSettings {
+  /** Parts to include, in score order; null = all parts. */
+  partIds: Id[] | null;
+  layout: 'perPart' | 'closeScore' | 'partSheets';
+  chordSymbols: boolean;
+  /** true = every verse; a list = those verses only. */
+  lyrics: boolean | number[];
+  titleBlock: boolean;
+  page: 'letter' | 'a4';
+  /** Percent; 100 = a 7 mm staff. */
+  scale: number;
+  /** Individual part sheets as PDF: one file (each part from a new page) or a zip of files. */
+  partSheetPdf: 'combined' | 'zip';
 }

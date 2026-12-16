@@ -28,6 +28,12 @@
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
+/* Verovio's SMuFL text font for the notation preview (SIL OFL 1.1, see src/output/fonts) */
+@font-face {
+  font-family: 'Leipzig';
+  src: url('../output/fonts/Leipzig.woff2') format('woff2');
+  font-display: block;
+}
 * {
   box-sizing: border-box;
 }
@@ -146,10 +152,132 @@ input[type='text'] {
   padding: 2px 6px;
 }
 
+/* workspace: grid + notation preview (§9.2) */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.workspace.wide {
+  flex-direction: row;
+}
+.preview {
+  flex: 0 0 var(--preview-size, 42%);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bar);
+}
+.splitter {
+  flex: 0 0 8px;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--bar);
+  border: 0 solid var(--line);
+  touch-action: none;
+  position: relative;
+}
+.workspace.wide .splitter {
+  cursor: col-resize;
+  border-left-width: 1px;
+}
+.workspace.narrow .splitter {
+  cursor: row-resize;
+  border-top-width: 1px;
+}
+.splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.5;
+}
+.workspace.wide .splitter::after {
+  width: 2px;
+  height: 32px;
+}
+.workspace.narrow .splitter::after {
+  width: 32px;
+  height: 2px;
+}
+.splitter:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.preview-head .right {
+  margin-left: auto;
+}
+.preview-sum,
+.preview-status {
+  font-size: 12.5px;
+}
+.preview-status[data-state='error'] {
+  color: var(--danger);
+}
+.preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 0 24px;
+}
+.preview-file-name {
+  margin: 4px 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.page {
+  /* taps select notes, not text */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  margin: 0 12px 12px;
+  background: #fff;
+  color: #000;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+}
+.page > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.page .hb-sel {
+  fill: #d0312d;
+  color: #d0312d;
+}
+.danger-text {
+  color: var(--danger);
+}
+.sub-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 26px;
+}
+.sub-checks.row {
+  flex-direction: row;
+  gap: 6px 16px;
+}
+.export-result {
+  min-height: 2.5em;
+}
+
 /* grid */
 .grid-area {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   grid-template-rows: 50px minmax(0, 1fr);

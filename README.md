@@ -4,10 +4,10 @@ A browser app for writing vocal harmony fast: enter a melody, lay chords over
 it, write harmony parts on a piano-roll grid that highlights chord tones, and
 export engraved sheet music (PDF / MusicXML).
 
-**Status: Version B** — the grid editor: piano-roll grid with chord-tone
-highlighting, chord lane and picker, bidirectional chord naming, parts and
-presets, undo/redo, autosave. Next: C live preview and export, D playback and
-lyrics, E touch polish, suggestion mode and warnings.
+**Status: Version C**: the grid editor (Version B) plus a live notation
+preview and export: vector PDF, MusicXML and the project file, in three
+layouts (one staff per part, close score, individual part sheets). Next: D
+playback and lyrics, E touch polish, suggestion mode and warnings.
 
 ## Requirements
 
@@ -20,8 +20,25 @@ lyrics, E touch polish, suggestion mode and warnings.
 | Playwright's Chromium | matching `@playwright/test` 1.63 | optional: `npm run e2e` |
 
 Tested with Node 22.23.5, npm 10.9.9 and Git 2.43 on Linux. The editor itself
-needs a browser with IndexedDB, Pointer Events, canvas and Web Audio; so far it
-has been tested in Chromium only.
+needs a browser with IndexedDB, Pointer Events, canvas, Web Audio and module
+Web Workers; so far it has been tested in Chromium only (desktop, and iPad
+viewports emulated in Chromium).
+
+## Get an update
+
+If you already have a copy, from inside the `harmony-builder` folder:
+
+```sh
+git pull                            # fetch the new version
+npm ci                              # install exactly the dependencies it needs
+npm test                            # unit tests (about 2 s)
+npm run e2e                         # browser tests (about 10 s)
+npm run dev                         # then open http://localhost:5173/
+```
+
+Run `npm ci` after every pull: versions can add dependencies (Version C added
+`jspdf` and `svg2pdf.js`). If `npm run e2e` says Chromium is missing, run
+`npx playwright install chromium` once.
 
 ## Install
 
@@ -31,7 +48,7 @@ cd harmony-builder
 npm ci                              # exact versions from package-lock.json
 ```
 
-`npm ci` installs 92 packages (about 195 MB in `node_modules`) and needs no
+`npm ci` installs 119 packages (about 256 MB in `node_modules`) and needs no
 build step. `npm install` also works, but it may move dependencies to newer
 versions within their ranges and rewrite `package-lock.json`.
 
@@ -59,6 +76,23 @@ npm run build     # typecheck, then a production build into dist/
 npm run preview   # serve dist/ at http://localhost:4173/
 ```
 
+**Preview.** The notation preview sits beside the grid on wide screens (1100 px
+and up) and below it on narrower ones; drag the divider to resize it (the size
+is remembered), or hide and show it with **Preview** in the toolbar. It re-engraves 300
+ms after your last edit, in a background worker, and shows the pages exactly as
+the PDF will have them. Tap a note or its lyric in the preview to select it in
+the grid; the grid's selected note is shown in red in the preview.
+
+**Export.** **Export…** (toolbar or preview header) opens the export dialog:
+which parts, the layout, chord symbols / lyrics (and which verses) / title
+block, Letter or A4, and a scale (100% = a 7 mm staff). The preview follows
+these settings, and they are saved with the song. Downloads:
+
+- **PDF**: vector, one engraved page per PDF page. Part sheets come as one PDF
+  with each part starting on a new page, or as a zip of one PDF per part.
+- **MusicXML** (`.musicxml`, MusicXML 4.0); part sheets come as a zip.
+- **Project file** (`.harmony.json`), the same as Songs → Save.
+
 Songs are saved in the browser, not on disk: IndexedDB database
 `harmony-builder`, plus the localStorage keys `harmony-builder.lastSong` (the
 song to reopen) and `harmony-builder.recentChords` (the picker's recents).
@@ -72,8 +106,8 @@ browser's developer tools.
 
 ```sh
 npm run typecheck   # tsc over src, tests, e2e and the configs
-npm test            # Vitest: 84 tests in 5 files, about 2 s
-npm run e2e         # Playwright: builds the app and drives it in headless Chromium, about 5 s
+npm test            # Vitest: 98 tests in 6 files, about 2 s
+npm run e2e         # Playwright: builds the app and drives it in headless Chromium, about 10 s
 ```
 
 To run all three before a commit: `npm run typecheck && npm test && npm run e2e`.
@@ -86,11 +120,12 @@ What `npm test` covers (`tests/`):
 | `engine.test.ts` | Tonnetz distances, chord naming, analysis details (bass, NCTs), incremental re-analysis matching a full one, lyrics, the data model |
 | `store.test.ts` | undo/redo consistency, one undo step per drag, note editing, the §13 fixture entered through the edit actions, parts and presets, visible rows and octave toggles, quick chords, an edit-time budget on 8 parts × 128 bars |
 | `musicxml.test.ts` | the MusicXML generator: metric splitting, fixture and TTBB stress exports, each validated against the MusicXML 4.0 XSD in `tests/schema/` and rendered with Verovio in Node |
+| `output.test.ts` | export settings → MusicXML options and Verovio page/scale/margins, the zip writer (CRC-32 check value; `unzip -t` when installed), preview note ids surviving Verovio in every layout, the title sizing, PDF text helpers |
 | `purity.test.ts` | `src/engine`, `src/model` and `src/export` import nothing but `tonal` and never touch the DOM |
 
-Without `xmllint`, `npm test` reports `78 passed | 6 skipped`. The six tests
-that query the XML are skipped, and the other tests skip their schema check.
-Everything else still runs.
+Without `xmllint`, `npm test` reports `91 passed | 7 skipped`. The seven tests
+that query or validate the XML are skipped, and the other tests skip their
+schema check. Everything else still runs.
 
 Narrower runs:
 
@@ -100,12 +135,21 @@ npm test -- tests/golden.test.ts      # one file
 npm test -- -t "flip offers"          # tests whose name matches
 ```
 
-`npm run e2e` (`e2e/editor.spec.ts`) builds the app, serves it on port 4174,
-and enters the §13 fixture by hand. It clicks the notes onto the grid, edits
-the chord spans from the lane's menu, and picks the chords in the picker. It
-then checks the chord labels, the §13 test 2/3 mismatch, undo/redo and
-autosave across a reload. Each run gets fresh browser storage, so it never
-sees your saved songs. Useful variants:
+`npm run e2e` builds the app, serves it on port 4174 and runs two files.
+Each run gets fresh browser storage, so it never sees your saved songs.
+
+- `e2e/editor.spec.ts` enters the §13 fixture by hand. It clicks the notes onto
+  the grid, edits the chord spans from the lane's menu, and picks the chords in
+  the picker. It then checks the chord labels, the §13 test 2/3 mismatch,
+  undo/redo and autosave across a reload.
+- `e2e/export.spec.ts` exports the §13 fixture from the export dialog in all
+  three layouts (both part-sheet PDF forms) and checks each download against
+  the live preview: PDF page count = preview page count, staves per system,
+  file names, zip contents, MusicXML parts. A second test opens a four-part
+  CΔ7 song from a project file and checks the Δ reaches the PDF, A4 paper,
+  and that tapping a note in the preview selects it in the grid.
+
+Useful variants:
 
 ```sh
 npm run e2e -- --headed               # watch it in a visible window
@@ -134,6 +178,46 @@ go to `test-results/`, which git ignores.
 - **`git clone` fails at once** on an older system: the repository uses
   SHA-256 object IDs, which old Gits cannot read. Upgrade Git.
 
+## PDF notes
+
+The PDF is made in the browser with jsPDF + svg2pdf.js from the same Verovio
+SVG pages the preview shows (`src/output/pdf.ts`). Verovio's SVG needed three
+adjustments, all checked by rasterising the PDF:
+
+1. Verovio nests an `<svg class="definition-scale">` with a viewBox but no
+   width/height. svg2pdf.js 2.9 then draws the music at about 31% size in the
+   top-left corner; giving the nested svg the outer viewBox size fixes it.
+2. Music glyphs are `<use>` references to `<defs>` paths and convert
+   correctly. But Verovio writes a few glyphs as text in its Leipzig font (♭
+   and ♯ in chord symbols, the tempo ♩). Those need the font inside the PDF,
+   so Verovio's `Leipzig.ttf` is vendored and embedded (jsPDF subsets it; a
+   one-page PDF is about 15–21 KB).
+3. Other text uses the standard PDF Times font, which covers Western European
+   characters (WinAnsi) only. Δ (the "CΔ7" chord style) comes from the
+   standard Symbol font. Any other character outside WinAnsi (for example
+   Cyrillic or CJK lyrics) prints as "?"; the export dialog names them, and
+   the MusicXML keeps them.
+
+Also, Verovio ignores MusicXML title font sizes, so the title and subtitle are
+enlarged in its page header; and jsPDF writes a non-standard CID font
+`/Ordering`, which is patched in place.
+
+**Checking the PDF against the preview.** For the §13 fixture and the TTBB
+stress test, in every layout (16 pages), each PDF page was rasterised at
+150 dpi with poppler's `pdftoppm` and compared with the preview's SVG page
+rendered by Chromium at the same size. Page counts match; the ink bounding
+boxes agree within 2 px (0.34 mm); 98.7–100% of the preview's ink has PDF ink
+within 2 px, and 94.8–99.7% the other way round. The remainder is the
+0.13 mm staff lines, which poppler draws solid black and Chromium draws as
+anti-aliased grey.
+
+**MuseScore.** The MusicXML files (all three layouts, both samples, 10 files)
+import and convert without errors in MuseScore 3.2.3 (the Ubuntu 24.04
+package, run headless). MuseScore 4 itself has not been run on them yet.
+MuseScore 3.2 draws the title and subtitle on top of each other; it ignores
+the credit positions. MuseScore 4 places them with its own text styles (its
+importer uses the positions only to tell header from footer).
+
 ## Layout
 
 ```
@@ -154,11 +238,15 @@ src/state/      Zustand store; Immer patches for undo/redo (one entry per drag);
 src/editor/     the editor UI: canvas grid, chord lane, row labels, picker,
                 context menus, keyboard map, parts / song / songs panels
 src/audio/      note preview on entry (Tone.js, loaded lazily)
-src/export/     MusicXML 4.0 generator (§9.1): three layouts
-src/preview/    lazy Verovio loader for the browser
+src/export/     MusicXML 4.0 generator (§9.1): three layouts; export settings
+                (settings.ts: page, scale, Verovio options); zip writer (zip.ts)
+src/output/     Verovio render worker + client, SVG → PDF (jsPDF + svg2pdf.js),
+                downloads; fonts/ = Verovio's Leipzig font (TTF for the PDF,
+                WOFF2 for the preview) and its licence
+src/preview/    lazy main-thread Verovio loader (engine demo; worker fallback)
 src/demo/       Version A demo page
-tests/          golden.test.ts = §13; engine, store, MusicXML, purity tests
-e2e/            Playwright editor smoke test
+tests/          golden.test.ts = §13; engine, store, MusicXML, output, purity tests
+e2e/            Playwright: editor smoke test, export test
 docs/sketch.jpg grid-layout reference sketch (§4.1–4.3), upright, metadata stripped
 ```
 
@@ -168,4 +256,9 @@ docs/sketch.jpg grid-layout reference sketch (§4.1–4.3), upright, metadata st
 - `idb` — ISC
 - `tone` — MIT
 - `verovio` — LGPL-3.0, used as an unmodified npm dependency, loaded lazily
+- `jspdf`, `svg2pdf.js` — MIT, loaded on first export. Their own dependencies
+  are MIT except `pako` (MIT and Zlib) and jsPDF's optional `dompurify`
+  (MPL-2.0 or Apache-2.0), which this app never loads.
+- Leipzig font (`src/output/fonts/`, from Verovio 6.4.1) — SIL Open Font
+  License 1.1, licence text alongside
 - MusicXML 4.0 XSD (tests only) — W3C Community Contributor License Agreement

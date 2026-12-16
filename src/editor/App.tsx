@@ -1,4 +1,4 @@
-/** Harmony Builder editor (Version B). */
+/** Harmony Builder editor (Versions B–C). */
 import { useCallback, useEffect, useState } from 'react';
 import { measureAt } from '../engine/meter';
 import { displaySpelling } from '../engine/pitch';
@@ -7,16 +7,23 @@ import { newSong } from '../model/newSong';
 import type { Preset } from '../model/presets';
 import { PPQ } from '../model/types';
 import * as P from '../state/persist';
-import { createEditorStore, loadSong, useEditor, type EditorStore } from '../state/store';
+import { createEditorStore, loadSong, setUi, useEditor, type EditorStore } from '../state/store';
 import { BadgePopover, ChordPicker } from './ChordPicker';
 import { GridView } from './GridView';
 import { handleKey } from './keyboard';
+import { ExportPanel } from './ExportPanel';
 import { HelpPanel, PartsPanel, SettingsPanel, SongsPanel } from './Panels';
+import { PREVIEW_OPEN_KEY, Workspace } from './PreviewPane';
 import { resolveDark } from './theme';
 import { Toolbar } from './Toolbar';
 
 /** One editor store for the page (exposed on window for the Playwright checks). */
 export const store: EditorStore = createEditorStore(newSong({ bars: 8 }));
+try {
+  if (localStorage.getItem(PREVIEW_OPEN_KEY) === '0') setUi(store, { preview: false });
+} catch {
+  /* storage unavailable */
+}
 (globalThis as { __harmony?: EditorStore }).__harmony = store;
 
 function StatusBar({ store }: { store: EditorStore }) {
@@ -126,7 +133,7 @@ export function App() {
   return (
     <div className="app" data-ready={ready ? 'yes' : 'no'}>
       <Toolbar store={store} savedAt={savedAt} />
-      <GridView store={store} />
+      <Workspace store={store} grid={<GridView store={store} />} />
       <StatusBar store={store} />
       {picker && <ChordPicker key={`${picker.spanId}:${picker.x}:${picker.y}`} store={store} />}
       {badge && <BadgePopover store={store} />}
@@ -134,6 +141,7 @@ export function App() {
       {panel === 'parts' && <PartsPanel store={store} userPresets={userPresets} reloadPresets={reloadPresets} />}
       {panel === 'settings' && <SettingsPanel store={store} />}
       {panel === 'help' && <HelpPanel store={store} />}
+      {panel === 'export' && <ExportPanel store={store} />}
     </div>
   );
 }

@@ -100,6 +100,12 @@ export function Toolbar({ store, savedAt }: { store: EditorStore; savedAt: numbe
         </button>
       </div>
       <div className="tb-group right">
+        <button className={`tb ${ui.preview ? 'on' : ''}`} aria-pressed={ui.preview} onClick={() => setUi(store, { preview: !ui.preview })} title="Show or hide the notation preview">
+          Preview
+        </button>
+        <button className="tb" onClick={() => setUi(store, { panel: 'export' })} title="Export PDF, MusicXML or the project file">
+          Export…
+        </button>
         <button className="tb" onClick={() => setUi(store, { panel: 'settings' })} title="Song settings">
           Song…
         </button>

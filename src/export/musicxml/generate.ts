@@ -43,6 +43,12 @@ export interface MusicXmlOptions {
    * so the preview/PDF path passes 'omit'. Visible output is identical.
    */
   hiddenDegrees?: 'keep' | 'omit';
+  /**
+   * Give every sounding <note> an `id` attribute (MusicXML 4.0
+   * optional-unique-id). Verovio keeps these ids in its SVG, so the preview
+   * can map a tapped notehead back to the model note (§9.2).
+   */
+  noteIds?: boolean;
 }
 
 export interface MusicXmlFile {
@@ -50,6 +56,8 @@ export interface MusicXmlFile {
   name: string;
   partIds: string[];
   xml: string;
+  /** With `noteIds`: MusicXML note id → model note id. */
+  noteIds?: Record<string, string>;
 }
 
 interface VoiceDef {
@@ -82,7 +90,7 @@ interface Ev {
   pitch?: { step: string; alter: number; octave: number };
 }
 
-const DEFAULTS: Required<Omit<MusicXmlOptions, 'partIds' | 'analysis' | 'encodingDate'>> = {
+const DEFAULTS: Required<Omit<MusicXmlOptions, 'partIds' | 'analysis' | 'encodingDate' | 'noteIds'>> = {
   layout: 'perPart',
   chordSymbols: true,
   lyrics: true,
@@ -106,7 +114,7 @@ export function generateMusicXml(song: Song, options: MusicXmlOptions = {}): Mus
     return selected.map((p) => ({
       name: `${song.title} - ${p.name}`,
       partIds: [p.id],
-      xml: writeScore(song, analysis, placement, [staffFor([p], 0, false)], opts, p.name),
+      ...writeScore(song, analysis, placement, [staffFor([p], 0, false)], opts, p.name),
     }));
   }
   let staves: StaffDef[];
@@ -121,7 +129,7 @@ export function generateMusicXml(song: Song, options: MusicXmlOptions = {}): Mus
   } else {
     staves = selected.map((p, i) => staffFor([p], i, false));
   }
-  return [{ name: song.title, partIds: selected.map((p) => p.id), xml: writeScore(song, analysis, placement, staves, opts) }];
+  return [{ name: song.title, partIds: selected.map((p) => p.id), ...writeScore(song, analysis, placement, staves, opts) }];
 }
 
 function staffFor(parts: Part[], i: number, close: boolean): StaffDef {
@@ -419,7 +427,14 @@ function writeScore(
   staves: StaffDef[],
   opts: typeof DEFAULTS & MusicXmlOptions,
   partSheetName?: string,
-): string {
+): { xml: string; noteIds?: Record<string, string> } {
+  const noteIds: Record<string, string> | undefined = opts.noteIds ? {} : undefined;
+  const idFor = (ev: Ev): string | undefined => {
+    if (!noteIds || !ev.note) return undefined;
+    const id = `hbn-${Object.keys(noteIds).length + 1}`;
+    noteIds[id] = ev.note.id;
+    return id;
+  };
   const maxEnd = song.notes.reduce((m, n) => Math.max(m, n.start + n.dur), 0);
   const ms = measureList(song, maxEnd);
   const key = keyAt(song, 0);
@@ -486,10 +501,16 @@ function writeScore(
         }),
       ], { page: 1 });
     head.push(credit('title', song.title, pageW / 2, pageH - margin, 'center', 22));
-    if (song.subtitle) head.push(credit('subtitle', song.subtitle, pageW / 2, pageH - margin - 45, 'center', 14));
-    if (song.composer) head.push(credit('composer', song.composer, pageW - margin, pageH - margin - 90, 'right', 10, 'bottom'));
-    if (song.arranger) head.push(credit('arranger', `arr. ${song.arranger}`, pageW - margin, pageH - margin - 110, 'right', 10, 'bottom'));
-    if (partSheetName) head.push(credit('part name', partSheetName, margin, pageH - margin - 90, 'left', 12, 'bottom'));
+    // For readers that place credits by default-y: a 22 pt title is ≈44 tenths
+    // tall, so the subtitle starts 70 tenths (≈12 mm at 100%) below the title's
+    // top, and the composer / arranger / part-name lines below the subtitle.
+    // (MuseScore 4 uses default-y only to tell header from footer and lays
+    // title and subtitle out with its own text styles: importmusicxmlpass1.cpp,
+    // addCreditWords, v4.6.5.)
+    if (song.subtitle) head.push(credit('subtitle', song.subtitle, pageW / 2, pageH - margin - 70, 'center', 14));
+    if (song.composer) head.push(credit('composer', song.composer, pageW - margin, pageH - margin - 115, 'right', 10, 'bottom'));
+    if (song.arranger) head.push(credit('arranger', `arr. ${song.arranger}`, pageW - margin, pageH - margin - 135, 'right', 10, 'bottom'));
+    if (partSheetName) head.push(credit('part name', partSheetName, margin, pageH - margin - 115, 'left', 12, 'bottom'));
   }
 
   // part list
@@ -561,7 +582,7 @@ function writeScore(
               if (hx) kids.push(hx);
             }
           }
-          kids.push(noteXml(ev, v, div, lines, vi, placement, verses));
+          kids.push(noteXml(ev, v, div, lines, vi, placement, verses, idFor(ev)));
         }
       });
       if (m.index === ms.length - 1) {
@@ -575,11 +596,12 @@ function writeScore(
   });
 
   const body = node('score-partwise', [...head, node('part-list', partList), ...partsXml], { version: '4.0' });
-  return pretty(
+  const xml = pretty(
     '<?xml version="1.0" encoding="UTF-8" standalone="no"?>' +
       '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">' +
       body,
   );
+  return noteIds ? { xml, noteIds } : { xml };
 }
 
 function noteXml(
@@ -590,6 +612,7 @@ function noteXml(
   vi: number,
   placement: LyricPlacement,
   verses: Set<number> | null,
+  id?: string,
 ): string {
   const kids: string[] = [];
   if (ev.measureRest) {
@@ -625,7 +648,7 @@ function noteXml(
       if (x) kids.push(x);
     }
   }
-  return node('note', kids);
+  return node('note', kids, id ? { id } : undefined);
 }
 
 export { esc };

@@ -9,7 +9,7 @@ import { toggleChromaticRow, toggleOctave, rowVisibility, visibleRange } from '.
 import { spellNote } from '../engine/spelling';
 import { makeId } from '../model/factory';
 import { PART_COLORS, partsFromPreset, type Preset } from '../model/presets';
-import type { ChordSpan, DeclaredChord, KeySpan, Mode, NctKind, Note, Part, Song, SongSettings, Tick } from '../model/types';
+import type { ChordSpan, DeclaredChord, ExportSettings, KeySpan, Mode, NctKind, Note, Part, Song, SongSettings, Tick } from '../model/types';
 import { NCT_KINDS, PPQ } from '../model/types';
 import { closeCoalesce, edit, editView, setUi, type EditorStore } from './store';
 
@@ -552,3 +552,9 @@ export function canHideOctave(song: Song, edge: 'above' | 'below'): boolean {
 }
 
 export { rowVisibility, visibleRange };
+
+/** Export dialog / preview settings (§9.3): saved with the song, not undoable. */
+export function setExportSettings(store: EditorStore, change: Partial<ExportSettings>): void {
+  const s = store.getState().song;
+  editView(store, { view: { ...s.view, export: { ...s.view?.export, ...change } } });
+}

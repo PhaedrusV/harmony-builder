@@ -37,7 +37,9 @@ export interface UiState {
   rowHeight: number;
   playOnEntry: boolean;
   theme: Theme;
-  panel: null | 'help' | 'parts' | 'songs' | 'settings';
+  panel: null | 'help' | 'parts' | 'songs' | 'settings' | 'export';
+  /** Notation preview pane shown (§9.2). */
+  preview: boolean;
   /** Open chord picker / "picked X" popover, with its screen anchor. */
   picker: { spanId: string; x: number; y: number } | null;
   badge: { spanId: string; x: number; y: number } | null;
@@ -78,6 +80,7 @@ export const defaultUi = (song: Song): UiState => ({
   playOnEntry: true,
   theme: 'system',
   panel: null,
+  preview: true,
   picker: null,
   badge: null,
 });
@@ -255,7 +258,7 @@ export function loadSong(store: EditorStore, song: Song): void {
     past: [],
     future: [],
     revision: s.revision + 1,
-    ui: { ...defaultUi(song), pxPerBeat: s.ui.pxPerBeat, rowHeight: s.ui.rowHeight, theme: s.ui.theme, playOnEntry: s.ui.playOnEntry, duration: s.ui.duration, snap: s.ui.snap },
+    ui: { ...defaultUi(song), pxPerBeat: s.ui.pxPerBeat, rowHeight: s.ui.rowHeight, theme: s.ui.theme, preview: s.ui.preview, playOnEntry: s.ui.playOnEntry, duration: s.ui.duration, snap: s.ui.snap },
   });
 }
 
