@@ -190,8 +190,10 @@ export interface LogEntry {
  * Tone 15 can call a transport event twice: when one scheduling window ends
  * within 1e-6 tick after the event's tick, the next window snaps back onto it
  * (TickSource.forEachTickBetween, `EQ(offset, 1) ? 0 : offset`, tone 15.1.22).
- * Seen about once in 50 test runs as a doubled note. A repeat within 1 ms is
- * that, never a loop pass (no loop is that short), so it is dropped.
+ * Seen in 2 of about 20 runs of the learning-mode test as a doubled note at
+ * tick 3840: at 44.1 kHz and ♩ = 192, with play starting 60 ms ahead, that is
+ * the one tick in the song where a window can end exactly on a tick. A repeat
+ * within 1 ms is that, never a loop pass (no loop is that short), so it is dropped.
  */
 let droppedRepeats = 0;
 function oncePerTime(cb: (time: number) => void): (time: number) => void {

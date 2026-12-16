@@ -299,7 +299,7 @@ importer uses the positions only to tell header from footer).
   chunk (61 KB gzipped).
 - Tone.js 15.1.22 can call a scheduled event twice when one of its scheduling
   windows ends within a millionth of a tick after the event; the tests caught a
-  doubled note about once in 50 runs. Each event now ignores a second call at
+  doubled note in 2 of about 20 runs. Each event now ignores a second call at
   the same moment (`oncePerTime` in `src/audio/engine.ts`).
 - Levels: four voices at full level are mixed 3 dB lower than one or two (the
   limiter alone let a four-part round clip).
