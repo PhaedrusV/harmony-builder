@@ -9,7 +9,8 @@ export default defineConfig({
   webServer: {
     command: 'npx vite build && npx vite preview --port 4174 --strictPort',
     url: 'http://localhost:4174',
-    reuseExistingServer: true,
+    // always build and serve the current code; a server left on 4174 is an error, not silently reused
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });
