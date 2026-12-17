@@ -84,12 +84,16 @@ export function soundingAt(index: NoteIndex, partId: string, t: Tick): Note | un
   return n && n.start <= t ? n : undefined;
 }
 
-/** Previous and next notes in the same part (any gap). */
+/**
+ * Previous and next notes in the same part (any gap). Matched by id, not object
+ * identity: undo/redo rebuilds note objects (Immer clones patch values) while the
+ * index keeps its equal-valued copies for the parts the edit didn't touch.
+ */
 export function neighbors(index: NoteIndex, note: Note): { prev: Note | undefined; next: Note | undefined } {
   const arr = index.byPart.get(note.partId) ?? [];
   let i = firstStartingAtOrAfter(arr, note.start);
-  while (i < arr.length && arr[i] !== note && arr[i]!.start === note.start) i++;
-  if (arr[i] !== note) {
+  while (i < arr.length && arr[i]!.id !== note.id && arr[i]!.start === note.start) i++;
+  if (arr[i]?.id !== note.id) {
     // not indexed (shouldn't happen) — fall back to positional neighbours
     const j = firstStartingAtOrAfter(arr, note.start);
     return { prev: arr[j - 1], next: arr[j] };

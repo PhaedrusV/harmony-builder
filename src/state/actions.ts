@@ -8,6 +8,7 @@ import { pc } from '../engine/pcset';
 import { toggleChromaticRow, toggleOctave, rowVisibility, visibleRange } from '../engine/rows';
 import { spellNote } from '../engine/spelling';
 import { duplicatePhrase } from '../engine/lyrics';
+import { slotFrom, type SuggestionSlot } from '../engine/suggest';
 import { makeId } from '../model/factory';
 import { PART_COLORS, partsFromPreset, type Preset } from '../model/presets';
 import type { ChordSpan, DeclaredChord, ExportSettings, KeySpan, Mode, NctKind, Note, Part, PlaybackMix, Song, SongSettings, Tick } from '../model/types';
@@ -50,9 +51,18 @@ function extendTo(d: Draft<Song>, end: Tick, ms: Measure[]): void {
 /** Plain (proxy-free) snapshot of the draft's notes: scanning drafts costs a proxy per note. */
 const plainNotes = (d: Draft<Song>): Note[] => current(d.notes) as Note[];
 
+/**
+ * Replace the draft's whole note list with a plain array. Frozen, because Immer
+ * walks every object of an unfrozen array assigned into a draft looking for nested
+ * drafts (a few ms per edit at 3,000+ notes, §11); a frozen one it takes as is.
+ */
+function setNotes(d: Draft<Song>, notes: Note[]): void {
+  d.notes = Object.freeze(notes) as Note[];
+}
+
 function removeNoteRefs(d: Draft<Song>, ids: Set<string>): void {
   if (!ids.size) return;
-  d.notes = plainNotes(d).filter((n) => !ids.has(n.id));
+  setNotes(d, plainNotes(d).filter((n) => !ids.has(n.id)));
   const tags = current(d.nctTags);
   if (tags.some((t) => ids.has(t.noteId))) d.nctTags = tags.filter((t) => !ids.has(t.noteId));
 }
@@ -82,7 +92,7 @@ export function placeMonophonic(notes: readonly Note[], note: Note): { notes: No
 /** Replace/insert `note` with the monophonic rule and drop refs to removed notes. */
 function place(d: Draft<Song>, note: Note): void {
   const { notes, dropped } = placeMonophonic(plainNotes(d), note);
-  d.notes = notes;
+  setNotes(d, notes);
   if (dropped.size) {
     const tags = current(d.nctTags);
     if (tags.some((t) => dropped.has(t.noteId))) d.nctTags = tags.filter((t) => !dropped.has(t.noteId));
@@ -107,6 +117,24 @@ export function addNote(store: EditorStore, spec: { partId: string; start: Tick;
   });
   setUi(store, { selectedNoteId: id, activePartId: spec.partId, cursor: { tick: end, midi: spec.midi } });
   return id;
+}
+
+/**
+ * Suggestion mode (§4.5): place the rank-th suggestion of the slot at the
+ * cursor (or the next slot) in the active part, then move the cursor to the
+ * slot's end so the next key press fills the next slot. Returns the placed
+ * midi, or false when there is nothing to place.
+ */
+export function placeSuggestion(store: EditorStore, rank: number, slot?: SuggestionSlot): number | false {
+  const s = store.getState();
+  const partId = s.ui.activePartId;
+  if (!partId) return false;
+  const sl = slot ?? slotFrom(s.analysis, partId, s.ui.cursor.tick);
+  const opt = sl?.options.find((o) => o.rank === rank);
+  if (!sl || !opt) return false;
+  addNote(store, { partId, start: sl.tick, midi: opt.midi, dur: sl.end - sl.tick });
+  setUi(store, { selectedNoteId: null, cursor: { tick: sl.end, midi: opt.midi } });
+  return opt.midi;
 }
 
 function moved(n: Note, dTick: Tick, dMidi: number): Note {
@@ -197,7 +225,7 @@ export function splitNote(store: EditorStore, noteId: string, at: Tick): string 
     const second: Note = { id, partId: n.partId, start: at, dur: n.start + n.dur - at, midi: n.midi };
     if (n.spellingOverride) second.spellingOverride = n.spellingOverride;
     if (n.tieToNext) second.tieToNext = true;
-    d.notes = [...plainNotes(d).filter((x) => x.id !== noteId), first, second];
+    setNotes(d, [...plainNotes(d).filter((x) => x.id !== noteId), first, second]);
   });
   return id;
 }
@@ -240,7 +268,7 @@ export function flipSpelling(store: EditorStore, noteId: string): void {
     // dropping the override is enough when that brings back the computed spelling
     if (computedWithout === alt) delete n.spellingOverride;
     else n.spellingOverride = alt;
-    d.notes = notes.map((x, k) => (k === i ? n : x));
+    setNotes(d, notes.map((x, k) => (k === i ? n : x)));
   });
 }
 

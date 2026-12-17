@@ -292,7 +292,9 @@ function PartRow({ store, part, first, last, onlyOne }: { store: EditorStore; pa
         <input className="w-note" {...range('rangeLow')} aria-label="Range low" />–<input className="w-note" {...range('rangeHigh')} aria-label="Range high" />
       </td>
       <td>
-        <input type="checkbox" checked={part.isMelody} onChange={(e) => up({ isMelody: e.target.checked })} aria-label="Melody" />
+        <label className="hit">
+          <input type="checkbox" checked={part.isMelody} onChange={(e) => up({ isMelody: e.target.checked })} aria-label="Melody" />
+        </label>
       </td>
       <td>
         <input className="w-abbr" {...text('staffGroup')} placeholder="—" aria-label="Staff group" />
@@ -535,7 +537,52 @@ export function SettingsPanel({ store }: { store: EditorStore }) {
           …only after I accept each one
         </label>
       </div>
+      <WarningChecks store={store} />
+      <DisplayPrefs store={store} />
     </Panel>
+  );
+}
+
+/** Row height: 44 px rows give 44 px touch targets (§11), the default on touch-first devices. */
+function DisplayPrefs({ store }: { store: EditorStore }) {
+  const rowHeight = useEditor(store, (s) => s.ui.rowHeight);
+  return (
+    <>
+      <h3>Display (all songs)</h3>
+      <div className="form-grid">
+        <label>
+          Row height
+          <select value={rowHeight} onChange={(e) => setUi(store, { rowHeight: Number(e.target.value) })}>
+            {![24, 32, 44].includes(rowHeight) && <option value={rowHeight}>{rowHeight} px</option>}
+            <option value={24}>Compact (24 px)</option>
+            <option value={32}>Medium (32 px)</option>
+            <option value={44}>Touch (44 px)</option>
+          </select>
+        </label>
+      </div>
+    </>
+  );
+}
+
+/** §4.4: each warning can be turned off. A preference, so it applies to every song. */
+function WarningChecks({ store }: { store: EditorStore }) {
+  const w = useEditor(store, (s) => s.ui.warnings);
+  const toggle = (k: keyof typeof w) => (e: React.ChangeEvent<HTMLInputElement>) => setUi(store, { warnings: { ...w, [k]: e.target.checked } });
+  return (
+    <>
+      <h3>Warnings (all songs)</h3>
+      <div className="checks" role="group" aria-label="Warnings">
+        <label>
+          <input type="checkbox" checked={w.range} onChange={toggle('range')} /> Notes outside the part’s range (hatched)
+        </label>
+        <label>
+          <input type="checkbox" checked={w.crossing} onChange={toggle('crossing')} /> Voice crossing (×)
+        </label>
+        <label>
+          <input type="checkbox" checked={w.parallels} onChange={toggle('parallels')} /> Parallel 5ths and octaves (5, 8)
+        </label>
+      </div>
+    </>
   );
 }
 
@@ -564,6 +611,7 @@ export function HelpPanel({ store }: { store: EditorStore }) {
         <li>Right-click (long-press on touch): NCT tag, accept/reject an auto suggestion, flip spelling, split, delete.</li>
         <li>Chord lane: click a span to pick a chord (it also plays the chord, voiced around middle C); long-press plays what the parts actually sing. Drag a span’s right edge to resize; right-click to split, merge, clear or play. “picked X” lists the notes responsible.</li>
         <li>Row labels: ▸ expands a chromatic row, ▾ collapses it. ▲+ / ▼+ reveal another octave.</li>
+        <li>Touch: pinch to zoom the grid in time; drag with two fingers to scroll. Song… → Row height sets 44 px rows (the default on touch screens).</li>
         <li>Drag across empty cells (or along the Lyrics strip) to select a time range. The bar that appears loops it (⟲) or adds lyrics to it (✎).</li>
       </ul>
       <h3>Playback</h3>
@@ -571,6 +619,17 @@ export function HelpPanel({ store }: { store: EditorStore }) {
         <li>▶ (or Space) plays from the cursor. ⟲ Loop (or L) repeats the selected range, or the cursor’s measure.</li>
         <li>Learn: pick a part to hear it at full level and the others quieter; Mix… sets that level, mute and solo, and the sound.</li>
         <li>iPhone and iPad: the ring/silent switch can mute web audio. If you hear nothing, flip it to ring.</li>
+      </ul>
+      <h3>Suggestions</h3>
+      <ul className="tips">
+        <li>Suggest (or S) puts up to three ranked dots in each empty slot of the active part: at every note start in the other parts, or on each beat where nobody sings.</li>
+        <li>Rank: a chord tone nobody is singing first, then the smallest move from the part’s previous note, then staying in range. In the bottom part, a picked chord’s bass note comes first.</li>
+        <li>Press 1, 2 or 3 to place that suggestion at the cursor (or the next empty slot); the cursor moves on, so a part can be filled key by key. Tapping a dot places it too.</li>
+      </ul>
+      <h3>Warnings</h3>
+      <ul className="tips">
+        <li>Hatched note: outside its part’s range. × voice crossing. 5 / 8: parallel 5ths or octaves (unisons count) between two parts, marked on both arriving notes.</li>
+        <li>Select a note to read its warnings in the status bar. Song… turns each kind off.</li>
       </ul>
       <h3>Lyrics</h3>
       <ul className="tips">

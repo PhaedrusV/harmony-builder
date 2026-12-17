@@ -88,6 +88,14 @@ export function Toolbar({ store, savedAt }: { store: EditorStore; savedAt: numbe
         </label>
       </div>
       <div className="tb-group">
+        <button
+          className={`tb ${ui.suggest ? 'on' : ''}`}
+          aria-pressed={ui.suggest}
+          onClick={() => setUi(store, { suggest: !ui.suggest })}
+          title="Suggestion mode (S): ranked dots for the active part; tap one or press 1–3"
+        >
+          Suggest
+        </button>
         <button className={`tb ${showAll ? 'on' : ''}`} aria-pressed={showAll} onClick={() => A.toggleAllChromatic(store)} title="Show all 12 rows">
           All 12
         </button>

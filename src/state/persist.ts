@@ -7,7 +7,7 @@ import { makeId } from '../model/factory';
 import type { Preset } from '../model/presets';
 import { parseSong, serializeSong } from '../model/schema';
 import type { Song } from '../model/types';
-import type { EditorStore } from './store';
+import { PREF_KEYS, prefsOf, setUi, type EditorStore, type UiState } from './store';
 import { safeFileName } from '../export/settings';
 
 export interface SongRecord {
@@ -94,6 +94,52 @@ export const lastSongId = (): string | null => {
     return null;
   }
 };
+
+const PREFS_KEY = 'harmony-builder.prefs';
+
+/**
+ * Restore saved preferences (theme, zoom, warnings, …) over the defaults.
+ * Unknown or mistyped values are ignored, so an old or hand-edited entry can't break the UI.
+ */
+export function restorePrefs(store: EditorStore): void {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null');
+  } catch {
+    return;
+  }
+  if (!raw || typeof raw !== 'object') return;
+  const ui = store.getState().ui;
+  const saved = raw as Record<string, unknown>;
+  const next: Record<string, unknown> = {};
+  for (const k of PREF_KEYS) {
+    const v = saved[k];
+    const cur = ui[k];
+    if (v === undefined || typeof v !== typeof cur) continue;
+    if (k === 'theme' && !['system', 'light', 'dark'].includes(v as string)) continue;
+    if (typeof cur === 'object' && cur !== null) {
+      const o: Record<string, unknown> = { ...(cur as object) };
+      for (const [kk, vv] of Object.entries(v as object)) if (typeof vv === typeof o[kk]) o[kk] = vv;
+      next[k] = o;
+    } else if (typeof v === 'number' ? Number.isFinite(v) && v > 0 : true) next[k] = v;
+  }
+  setUi(store, next as Partial<UiState>);
+}
+
+/** Save preferences whenever they change. Returns a stop function. */
+export function startPrefsSave(store: EditorStore): () => void {
+  return store.subscribe((s, prev) => {
+    if (s.ui === prev.ui) return;
+    const a = prefsOf(s.ui);
+    const b = prefsOf(prev.ui);
+    if (PREF_KEYS.every((k) => a[k] === b[k])) return;
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(a));
+    } catch {
+      /* storage unavailable */
+    }
+  });
+}
 
 /**
  * Autosave on every committed change, debounced. Returns a stop function.

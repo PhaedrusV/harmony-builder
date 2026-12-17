@@ -136,19 +136,19 @@ export function MixPanel({ store }: { store: EditorStore }) {
                     <i className="sw" style={{ background: partColor(p.color, dark) }} /> {p.name}
                   </td>
                   <td>
-                    <input type="checkbox" checked={mix.muted.includes(p.id)} onChange={(e) => toggle('muted', p.id, e.target.checked)} aria-label={`Mute ${p.name}`} />
+                    <label className="hit"><input type="checkbox" checked={mix.muted.includes(p.id)} onChange={(e) => toggle('muted', p.id, e.target.checked)} aria-label={`Mute ${p.name}`} /></label>
                   </td>
                   <td>
-                    <input type="checkbox" checked={mix.solo.includes(p.id)} onChange={(e) => toggle('solo', p.id, e.target.checked)} aria-label={`Solo ${p.name}`} />
+                    <label className="hit"><input type="checkbox" checked={mix.solo.includes(p.id)} onChange={(e) => toggle('solo', p.id, e.target.checked)} aria-label={`Solo ${p.name}`} /></label>
                   </td>
                   <td>
-                    <input
+                    <label className="hit"><input
                       type="radio"
                       name="learn"
                       checked={mix.learnPartId === p.id}
                       onChange={() => A.setPlaybackMix(store, { learnPartId: p.id })}
                       aria-label={`Learn ${p.name}`}
-                    />
+                    /></label>
                   </td>
                 </tr>
               ))}
@@ -157,7 +157,7 @@ export function MixPanel({ store }: { store: EditorStore }) {
                   Learning mode off
                 </td>
                 <td>
-                  <input type="radio" name="learn" checked={mix.learnPartId === null} onChange={() => A.setPlaybackMix(store, { learnPartId: null })} aria-label="Learning mode off" />
+                  <label className="hit"><input type="radio" name="learn" checked={mix.learnPartId === null} onChange={() => A.setPlaybackMix(store, { learnPartId: null })} aria-label="Learning mode off" /></label>
                 </td>
               </tr>
             </tbody>

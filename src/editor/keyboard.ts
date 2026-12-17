@@ -41,6 +41,8 @@ export const KEY_HELP: KeyHelp[] = [
   { keys: 'Tab / ⇧Tab', action: 'Next / previous part' },
   { keys: 'Alt+1 … 8', action: 'Choose part 1–8' },
   { keys: 'Enter', action: 'Add a note at the cursor in the active part, then advance (added)' },
+  { keys: 'S', action: 'Suggestion mode on / off: ranked dots in the active part' },
+  { keys: '1 / 2 / 3', action: 'Suggestion mode: place the 1st / 2nd / 3rd suggestion at the cursor (or the next empty slot), then advance' },
   { keys: 'Esc', action: 'Clear the selection / close popups' },
   { keys: '?', action: 'This list' },
 ];
@@ -182,6 +184,19 @@ export function handleKey(store: EditorStore, e: KeyboardEvent): boolean {
       A.addNote(store, { partId: ui.activePartId, start, midi: ui.cursor.midi, dur });
       setUi(store, { selectedNoteId: null, cursor: { tick: start + dur, midi: ui.cursor.midi } });
       if (ui.playOnEntry) void previewPitch(ui.cursor.midi);
+      return true;
+    }
+    case 's':
+    case 'S':
+      if (e.altKey) return false;
+      setUi(store, { suggest: !ui.suggest });
+      return true;
+    case '1':
+    case '2':
+    case '3': {
+      if (!ui.suggest || e.altKey) return false;
+      const midi = A.placeSuggestion(store, Number(k));
+      if (midi !== false && ui.playOnEntry) void previewPitch(midi);
       return true;
     }
     case ' ':

@@ -4,11 +4,12 @@ A browser app for writing vocal harmony fast: enter a melody, lay chords over
 it, write harmony parts on a piano-roll grid that highlights chord tones, and
 export engraved sheet music (PDF / MusicXML).
 
-**Status: Version D**: the grid editor (Version B), live notation preview and
-PDF / MusicXML export (Version C), plus playback (learning mode, mute/solo,
-loop, metronome, chord taps) and lyrics (typed per time range, per part, with
-syllable/note count warnings and "duplicate to part at offset" for rounds).
-Next: E touch polish, suggestion mode and warnings.
+**Status: Version E**: the grid editor (Version B), live notation preview and
+PDF / MusicXML export (Version C), playback and lyrics (Version D), plus
+suggestion mode (ranked dots, keys 1–3), voice-leading warnings (range,
+crossing, parallel 5ths/8ves, each switchable), touch polish (pinch zoom,
+two-finger pan, 44 px targets) and a performance pass with a built-in check
+page (`#perf`). Next: 1.0.
 
 ## Requirements
 
@@ -34,18 +35,21 @@ If you already have a copy, from inside the `harmony-builder` folder:
 git pull                            # fetch the new version
 npm ci                              # install exactly the dependencies it needs
 npm test                            # unit tests (about 2 s)
-npm run e2e                         # browser tests (about 25 s)
+npm run e2e                         # browser tests (about 30 s)
 npm run dev                         # then open http://localhost:5173/
 ```
 
 Run `npm ci` after every pull: versions can add dependencies (Version C added
-`jspdf` and `svg2pdf.js`; Version D added none). If `npm run e2e` says
+`jspdf` and `svg2pdf.js`; Versions D and E added none). If `npm run e2e` says
 Chromium is missing, run `npx playwright install chromium` once.
 
-To try Version D: open **Songs…** (the song title, top left) → **Examples** →
-“Jesus Loves Me”, press **Space** (or ▶) and pick a part under **Learn**. Then
-try the example “Row, Row, Row Your Boat”, tap a voice’s words in the
-**Lyrics** strip under the grid, and look at the preview.
+To try Version E: open **Songs…** (the song title, top left) → **Examples** →
+“Jesus Loves Me”. Tap a Harmony 1 note: the status bar (bottom) spells out its
+warnings, and the × marks show where it crosses the melody. Delete a note,
+press **S** (or **Suggest**) and then **1**: the top-ranked note goes in and the
+cursor moves on, so pressing 1 again fills the next slot. On an iPad, pinch the
+grid to zoom and drag with two fingers to scroll. To time it on your own
+device, see **Performance check** under Run.
 
 ## Install
 
@@ -135,9 +139,44 @@ active part's syllables; the export rules are those of Version A (a phrase
 that several parts in one staff sing with the same rhythm prints once;
 otherwise each voice gets its own named line).
 
+**Suggestions.** **Suggest** (toolbar) or **S** puts up to three ranked dots
+in each empty slot of the active part's lane: at every note start in the other
+parts, or on each beat where nobody sings. Rank 1 is the biggest dot. Ranking:
+a chord tone nobody is singing first, then the smallest move from the part's
+previous note; notes outside the part's range are never offered. In the bottom
+part of a song with three or more parts, a picked chord's bass note comes
+first. **1**, **2**, **3** place that suggestion at the cursor (or the next
+empty slot after it) and move the cursor on; tapping a dot places it too.
+Each placement is one undo step.
+
+**Warnings.** A note outside its part's range is hatched; a voice crossing
+(a part sounding above any part listed higher in **Parts…**) gets a ×;
+parallel 5ths or octaves (unisons count) get a 5 or 8 on both arriving notes.
+Select a note to read its warnings, in words, in the status bar. **Song… →
+Warnings** turns each kind off; that choice applies to every song and is
+remembered.
+
+**Touch.** Every control is at least 44 px. Pinch zooms the grid in time
+(around your fingers); a two-finger drag scrolls both ways; a long-press opens
+the menu a right-click opens on a computer; nothing depends on hover. On touch
+screens rows default to 44 px; **Song… → Row height** changes that (24, 32 or
+44 px) on any device.
+
+**Performance check.** Open `#perf` (for example `http://localhost:5173/#perf`)
+and press **Run**. It loads a generated 8-part × 128-measure song (3,460
+notes), opens the preview, then times about 120 edits (40 each of add a
+note, move a note, pick a chord) and two 4-second scrolls, and prints
+p50/p95/max with PASS/FAIL against the §11 budgets (edit → grid, labels and
+status updated in under 16 ms at p95; scroll at 60 fps). The preview's
+re-engraving is held until the edits are done, then timed on its own. Nothing is saved: your songs are untouched. To run it on an iPad,
+start the dev server so other devices can reach it, `npm run dev -- --host`,
+and open the `Network:` address it prints, plus `#perf`, in Safari on the iPad
+(same Wi-Fi).
+
 Songs are saved in the browser, not on disk: IndexedDB database
 `harmony-builder`, plus the localStorage keys `harmony-builder.lastSong` (the
-song to reopen) and `harmony-builder.recentChords` (the picker's recents).
+song to reopen), `harmony-builder.recentChords` (the picker's recents) and
+`harmony-builder.prefs` (theme, row height, warnings, suggestion mode).
 Browser storage is per origin, so the dev server (port 5173) and the preview
 server (port 4173) keep separate song lists. To move a song between them, or
 to keep a copy, use **Songs → Save .harmony.json** and **Open .harmony.json**.
@@ -148,8 +187,8 @@ browser's developer tools.
 
 ```sh
 npm run typecheck   # tsc over src, tests, e2e and the configs
-npm test            # Vitest: 120 tests in 8 files, about 2 s
-npm run e2e         # Playwright: builds the app and drives it in headless Chromium, about 25 s
+npm test            # Vitest: 144 tests in 11 files, about 2 s
+npm run e2e         # Playwright: builds the app and drives it in headless Chromium, about 30 s
 ```
 
 To run all three before a commit: `npm run typecheck && npm test && npm run e2e`.
@@ -165,9 +204,12 @@ What `npm test` covers (`tests/`):
 | `output.test.ts` | export settings → MusicXML options and Verovio page/scale/margins, the zip writer (CRC-32 check value; `unzip -t` when installed), preview note ids surviving Verovio in every layout, the title sizing, PDF text helpers |
 | `playback.test.ts` | the playback schedule (pure, `src/playback`): mute/solo/learning levels, tied notes merged, windows, metronome clicks in 4/4, 6/8 and with a pickup, close voicings for chord taps, the notes sounding in a span; lyric edit actions with undo; tempo coalescing |
 | `lyrics.test.ts` | the Version D lyric export test: the four-voice round (“Row, Row, Row Your Boat”) in all three layouts, the same round built with “duplicate to part at offset”, Verovio engraving all 108 syllables, and the §13 fixture's per-part lyrics |
+| `warnings.test.ts` | range, crossing (score order, non-adjacent parts) and parallel 5ths/8ves/unisons (not oblique or contrary motion, rests in between, or 5th → 4th; notes changing at different moments), each kind turning off, an 8 × 128 timing check, and the windowed check used while drawing giving exactly the whole-song result |
+| `suggest.test.ts` | suggestion slots (onsets, beats in silence), the ranking rules, the bass rule, the range filter, a 4-part cadence filled with keys only (one undo step per key) |
+| `rowlabel.test.ts` | the incremental row labels and note spellings agree with a from-scratch computation across moves, chord changes, deletes, adds and undos |
 | `purity.test.ts` | `src/engine`, `src/model`, `src/export` and `src/playback` import nothing but `tonal` and never touch the DOM |
 
-Without `xmllint`, `npm test` reports `113 passed | 7 skipped`. The seven tests
+Without `xmllint`, `npm test` reports `137 passed | 7 skipped`. The seven tests
 that query or validate the XML are skipped, and the other tests skip their
 schema check. Everything else still runs.
 
@@ -179,8 +221,8 @@ npm test -- tests/golden.test.ts      # one file
 npm test -- -t "flip offers"          # tests whose name matches
 ```
 
-`npm run e2e` builds the app, serves it on port 4174 and runs three files
-(7 tests).
+`npm run e2e` builds the app, serves it on port 4174 and runs four files
+(12 tests).
 Each run gets fresh browser storage, so it never sees your saved songs.
 
 - `e2e/editor.spec.ts` enters the §13 fixture by hand. It clicks the notes onto
@@ -206,6 +248,14 @@ Each run gets fresh browser storage, so it never sees your saved songs.
   and 6 measures, and checks the exported MusicXML in all three layouts
   (each voice's words under its own part, entering in measures 1, 3, 5, 7)
   and the PDFs' text (skipped without `pdftotext`).
+- `e2e/version-e.spec.ts` (Version E): the warning text for a crossing, an
+  out-of-range note and parallel 5ths, each kind switched off in Song… and
+  staying off after a reload; suggestion mode (dots ranked 1–3 in an empty
+  slot, all chord tones in range, key 1 and a tap each placing one, S hiding
+  them); on an emulated iPad, a real two-finger pinch (zoom ×2 around the
+  fingers) and pan, then single taps that still select a part and add a note;
+  a 44 px audit of every control in the main view and in every panel and popup;
+  and the `#perf` page running to completion on the 8 × 128 song.
 
 Useful variants:
 
@@ -307,14 +357,17 @@ importer uses the positions only to tell header from footer).
 ## Layout
 
 ```
-src/model/      Song data model (§3), schema version + migrations, fixtures,
+src/model/      Song data model (§3), schema version + migrations, fixtures
+                (perfSong.ts = the generated 8 × 128 song),
                 part presets with cited voice ranges (presets.ts)
 src/engine/     Theory engine (§5): pure TS, depends only on `tonal`
   templates.ts    chord template dictionary (data — add templates here)
   naming.ts       candidate ranking + chord-name formatting (§5.3)
   tonnetz.ts      PLR and root-lattice distances (§5.4)
   analysis.ts     bidirectional span analysis, auto-NCT, bass, incremental re-analysis
-  spelling.ts     note spelling (§5.5), row labels
+  spelling.ts     note spelling (§5.5), row labels (incremental)
+  warnings.ts     range, voice crossing, parallel 5ths/8ves (§4.4)
+  suggest.ts      suggestion slots and ranking (§4.5)
   rows.ts         in-key rows, chromatic slots, range in use + octave toggles (§4.2)
   picker.ts       quick chords: diatonic triads, V7, V7/x
   lyrics.ts       syllable parsing and placement (§7)
@@ -323,7 +376,8 @@ src/state/      Zustand store; Immer patches for undo/redo (one entry per drag);
                 edit actions; IndexedDB autosave, song list, .harmony.json files
 src/editor/     the editor UI: canvas grid, chord lane, row labels, picker,
                 context menus, keyboard map, parts / song / songs panels,
-                transport + mix panel, Lyrics strip + lyric editor
+                transport + mix panel, Lyrics strip + lyric editor;
+                perf.ts + PerfPanel.tsx = the #perf check page (§11)
 src/playback/   playback schedule (§8): pure, like the engine; mix levels,
                 sounding events, metronome clicks, chord-tap voicings
 src/audio/      unlock.ts (audio context on the first gesture), player.ts (the
@@ -338,8 +392,9 @@ src/output/     Verovio render worker + client, SVG → PDF (jsPDF + svg2pdf.js)
 src/preview/    lazy main-thread Verovio loader (engine demo; worker fallback)
 src/demo/       Version A demo page
 tests/          golden.test.ts = §13; engine, store, MusicXML, output, playback,
-                lyrics, purity tests
-e2e/            Playwright: editor smoke test, export test, playback + lyrics test
+                lyrics, warnings, suggestions, row labels, purity tests
+e2e/            Playwright: editor smoke test, export test, playback + lyrics
+                test, Version E test (warnings, suggestions, touch, #perf)
 scripts/        extract-ooh-samples.py (rebuilds src/audio/samples from the SF2)
 docs/sketch.jpg grid-layout reference sketch (§4.1–4.3), upright, metadata stripped
 ```

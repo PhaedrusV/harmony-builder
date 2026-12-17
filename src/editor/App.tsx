@@ -15,11 +15,18 @@ import { ExportPanel } from './ExportPanel';
 import { HelpPanel, PartsPanel, SettingsPanel, SongsPanel } from './Panels';
 import { PREVIEW_OPEN_KEY, Workspace } from './PreviewPane';
 import { resolveDark } from './theme';
+import { warningsOf } from './draw';
+import { describeWarning } from '../engine/warnings';
 import { Toolbar } from './Toolbar';
 import { MixPanel } from './Transport';
 import { LyricEditor } from './LyricEditor';
+import { PerfPanel } from './PerfPanel';
+import { perfSong } from '../model/fixtures/perfSong';
 import { preloadAudio, setAudioStore, stop as stopPlayback } from '../audio/player';
 import { installAudioUnlock } from '../audio/unlock';
+
+/** #perf: the §11 performance check, on a generated song kept in memory only. */
+const PERF = typeof location !== 'undefined' && location.hash === '#perf';
 
 /** One editor store for the page (exposed on window for the Playwright checks). */
 export const store: EditorStore = createEditorStore(newSong({ bars: 8 }));
@@ -49,6 +56,8 @@ function StatusBar({ store }: { store: EditorStore }) {
   const key = song.keySpans[0];
   const meter = song.meterSpans[0];
   const part = song.parts.find((p) => p.id === (sel?.partId ?? ui.activePartId));
+  // §11 no hover on touch: the selected note's warnings are spelled out here
+  const selWarnings = sel ? (warningsOf(analysis, ui.warnings, sel.start, sel.start + sel.dur).byNote.get(sel.id) ?? []).map((w) => describeWarning(song, w, sel.id)) : [];
   return (
     <footer className="status" data-testid="status">
       <span>
@@ -62,6 +71,11 @@ function StatusBar({ store }: { store: EditorStore }) {
         <span>
           {displaySpelling(spellNote(analysis, sel))}
           {Math.floor(sel.midi / 12) - 1} · {sel.dur / PPQ} {sel.dur === PPQ ? 'beat' : 'beats'}
+        </span>
+      )}
+      {selWarnings.length > 0 && (
+        <span className="warn" data-testid="note-warnings" role="status">
+          ⚠ {selWarnings.join('; ')}
         </span>
       )}
       {span && (
@@ -90,6 +104,12 @@ export function App() {
     let stop: (() => void) | undefined;
     let cancelled = false;
     (async () => {
+      if (PERF) {
+        // no storage at all: nothing is loaded, saved or remembered
+        loadSong(store, perfSong());
+        setReady(true);
+        return;
+      }
       try {
         const last = P.lastSongId();
         let song = last ? await P.loadSongRecord(last) : undefined;
@@ -102,10 +122,16 @@ export function App() {
           await P.saveSong(song);
         }
         if (cancelled) return;
+        P.restorePrefs(store);
         loadSong(store, song);
         P.rememberLastSong(song.id);
         reloadPresets();
-        stop = P.startAutosave(store, 400, setSavedAt);
+        const stopSave = P.startAutosave(store, 400, setSavedAt);
+        const stopPrefs = P.startPrefsSave(store);
+        stop = () => {
+          stopSave();
+          stopPrefs();
+        };
       } catch (err) {
         console.warn('Storage unavailable; working without autosave', err);
       }
@@ -156,6 +182,7 @@ export function App() {
       {panel === 'export' && <ExportPanel store={store} />}
       {panel === 'mix' && <MixPanel store={store} />}
       {lyricEdit && <LyricEditor key={`${lyricEdit.phraseId ?? 'new'}:${lyricEdit.x}:${lyricEdit.y}`} store={store} />}
+      {PERF && ready && <PerfPanel store={store} />}
     </div>
   );
 }

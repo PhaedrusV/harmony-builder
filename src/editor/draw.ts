@@ -7,8 +7,10 @@ import { overlapping } from '../engine/noteIndex';
 import { has, pc } from '../engine/pcset';
 import { displaySpelling, spellInKey } from '../engine/pitch';
 import { rowLabel, spanAt, spellNote } from '../engine/spelling';
-import type { Note, Song, Tick } from '../model/types';
+import { PPQ, type Note, type Song, type Tick } from '../model/types';
 import { phraseParts, placeLyrics, type LyricPlacement } from '../engine/lyrics';
+import { partWarnings, type PartWarning, type WarningOptions, type WarningSet } from '../engine/warnings';
+import { suggestionSlots, type SuggestionSlot } from '../engine/suggest';
 import { laneAtY, xOf, type Geometry } from './geometry';
 import { partColor, type Palette } from './theme';
 
@@ -32,6 +34,87 @@ export interface DrawState {
   pal: Palette;
   /** Time-range selection (loop / new lyric phrase). */
   range: { start: Tick; end: Tick } | null;
+  /** Part-writing warnings to mark (§4.4). */
+  warnings: WarningOptions;
+  /** Suggestion mode (§4.5). */
+  suggest: boolean;
+}
+
+/** A drawn suggestion dot (content coordinates), for tapping. */
+export interface SuggestDot {
+  x: number;
+  y: number;
+  rank: number;
+  midi: number;
+  slot: SuggestionSlot;
+}
+
+const slotCache = new WeakMap<SongAnalysis, Map<string, SuggestionSlot[]>>();
+
+/** Suggestion slots of the measures overlapping [t0, t1), cached per analysis, part and measure. */
+export function slotsInView(a: SongAnalysis, partId: string, t0: Tick, t1: Tick): SuggestionSlot[] {
+  let cache = slotCache.get(a);
+  if (!cache) slotCache.set(a, (cache = new Map()));
+  const out: SuggestionSlot[] = [];
+  for (const m of a.measures) {
+    if (m.start + m.length <= t0) continue;
+    if (m.start >= t1) break;
+    const key = `${partId}:${m.index}`;
+    let slots = cache.get(key);
+    if (!slots) cache.set(key, (slots = suggestionSlots(a, partId, m.start, m.start + m.length)));
+    out.push(...slots);
+  }
+  return out;
+}
+
+const WARN_CHUNK = 8 * PPQ;
+const warningCache = new WeakMap<SongAnalysis, Map<string, WarningSet>>();
+
+/**
+ * Warnings for the notes sounding in [t0, t1), cached per analysis, option set and
+ * window (rounded out to 8-beat chunks). Only the notes in view are checked, so an
+ * edit to a long song costs the same as one to a short song (§11).
+ */
+export function warningsOf(a: SongAnalysis, opts: WarningOptions, t0: Tick, t1: Tick): WarningSet {
+  const start = Math.floor(t0 / WARN_CHUNK) * WARN_CHUNK;
+  const end = Math.ceil(t1 / WARN_CHUNK) * WARN_CHUNK;
+  const key = `${+opts.range}${+opts.crossing}${+opts.parallels}:${start}:${end}`;
+  let byKey = warningCache.get(a);
+  if (!byKey) warningCache.set(a, (byKey = new Map()));
+  let set = byKey.get(key);
+  if (!set) {
+    if (byKey.size > 8) byKey.clear();
+    byKey.set(key, (set = partWarnings(a.song, a.index, opts, { start, end })));
+  }
+  return set;
+}
+
+/** Badge text for a note's warnings: "×" crossing, "5" / "8" parallels (range is shown by hatching). */
+export function badgeText(ws: readonly PartWarning[]): string {
+  let t = '';
+  if (ws.some((w) => w.kind === 'crossing')) t += '×';
+  if (ws.some((w) => w.kind === 'parallel5')) t += '5';
+  if (ws.some((w) => w.kind === 'parallel8')) t += '8';
+  return t;
+}
+
+let hatchCache: { ink: string; pattern: CanvasPattern | null; ctx: CanvasRenderingContext2D } | null = null;
+function hatch(ctx: CanvasRenderingContext2D, ink: string): CanvasPattern | string {
+  if (hatchCache && hatchCache.ink === ink && hatchCache.ctx === ctx) return hatchCache.pattern ?? ink;
+  const c = document.createElement('canvas');
+  c.width = c.height = 8;
+  const x = c.getContext('2d')!;
+  x.strokeStyle = ink;
+  x.lineWidth = 1.5;
+  x.beginPath();
+  for (const o of [-8, 0, 8]) {
+    x.moveTo(o, 8);
+    x.lineTo(o + 8, 0);
+  }
+  x.stroke();
+  const pattern = ctx.createPattern(c, 'repeat');
+  hatchCache = { ink, pattern, ctx };
+  return pattern ?? ink;
 }
 
 /** Span whose chord tones are boxed / outlined: the selected note's, else the cursor's. */
@@ -55,7 +138,7 @@ function visibleLanes(g: Geometry, v: View): [number, number] {
 // ---------------------------------------------------------------------------
 // Main grid
 
-export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st: DrawState): void {
+export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st: DrawState): SuggestDot[] {
   const { pal, analysis, song } = st;
   ctx.save();
   ctx.translate(-v.sx, -v.sy);
@@ -152,6 +235,8 @@ export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st
   // notes: other parts dimmed, active part on top at full strength (§4.1)
   const parts = [...song.parts].sort((a, b) => (a.id === st.activePartId ? 1 : b.id === st.activePartId ? -1 : b.order - a.order));
   let selected: { note: Note; x: number; y: number; w: number; h: number } | null = null;
+  const warnSet = st.warnings.range || st.warnings.crossing || st.warnings.parallels ? warningsOf(analysis, st.warnings, t0, t1) : null;
+  const warned: Array<{ ws: PartWarning[]; x: number; y: number; w: number; h: number; active: boolean }> = [];
   ctx.font = '600 11px system-ui, -apple-system, Segoe UI, sans-serif';
   ctx.textBaseline = 'middle';
   for (const part of parts) {
@@ -205,9 +290,40 @@ export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st
         }
       }
       if (n.id === st.selectedNoteId) selected = { note: n, x, y, w, h };
+      const ws = warnSet?.byNote.get(n.id);
+      if (ws) warned.push({ ws, x, y, w, h, active });
     }
   }
   ctx.globalAlpha = 1;
+
+  // warnings (§4.4), in neutral ink so they add no color-coding (§11):
+  // out-of-range notes hatched, crossings and parallels badged on the note's corner
+  if (warned.length) {
+    const ink = pal.text;
+    ctx.font = '700 10px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    for (const m of warned) {
+      ctx.globalAlpha = m.active ? 0.85 : 0.55;
+      if (m.ws.some((w) => w.kind === 'range')) {
+        ctx.fillStyle = hatch(ctx, ink);
+        roundRect(ctx, m.x, m.y, m.w, m.h, 4);
+        ctx.fill();
+      }
+      const t = badgeText(m.ws);
+      if (!t) continue;
+      const bw = Math.max(13, ctx.measureText(t).width + 6);
+      const bx = m.x + m.w - bw / 2 - 1;
+      const by = m.y - 1;
+      ctx.globalAlpha = m.active ? 1 : 0.7;
+      ctx.fillStyle = ink;
+      roundRect(ctx, bx - bw / 2, by - 6.5, bw, 13, 6.5);
+      ctx.fill();
+      ctx.fillStyle = pal.bg;
+      ctx.fillText(t, bx, by + 0.5);
+    }
+    ctx.textAlign = 'start';
+    ctx.globalAlpha = 1;
+  }
   if (selected) {
     ctx.strokeStyle = pal.accent;
     ctx.lineWidth = 2;
@@ -215,6 +331,51 @@ export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st
     ctx.stroke();
     ctx.fillStyle = pal.accent;
     ctx.fillRect(selected.x + selected.w - 3, selected.y + 3, 2, selected.h - 6); // resize grip
+  }
+
+  // suggestion dots (§4.5): ranked 1–3 in the active part's color; the best one shows the slot's length
+  const dots: SuggestDot[] = [];
+  const activePart = song.parts.find((p) => p.id === st.activePartId);
+  if (st.suggest && activePart) {
+    const color = partColor(activePart.color, st.dark);
+    const ink = st.dark && color === '#e6e4df' ? '#111' : '#fff';
+    ctx.font = '700 10px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    // a suggestion on a collapsed chromatic row sits on its slot (the ▸ strip)
+    const slotLane = new Map<number, number>();
+    g.lanes.forEach((l, i) => l.kind === 'slot' && slotLane.set(l.midi, i));
+    for (const slot of slotsInView(analysis, activePart.id, t0, t1)) {
+      const sx = xOf(g, slot.tick);
+      const sw = (slot.end - slot.tick) * g.pxPerTick;
+      for (const o of slot.options) {
+        const row = g.laneOfMidi.get(o.midi);
+        const li = row ?? slotLane.get(o.midi);
+        if (li === undefined) continue;
+        const cy = g.laneTop[li]! + g.laneH[li]! / 2;
+        const cx = sx + Math.min(12, Math.max(7, sw / 2));
+        if (o.rank === 1 && row !== undefined) {
+          ctx.globalAlpha = 0.55;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([3, 3]);
+          roundRect(ctx, sx + 1.5, g.laneTop[li]! + 3.5, sw - 3, g.rowH - 7, 4);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const r = o.rank === 1 ? 8 : o.rank === 2 ? 7 : 6.5;
+        ctx.globalAlpha = o.rank === 1 ? 1 : o.rank === 2 ? 0.72 : 0.5;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ink;
+        ctx.fillText(String(o.rank), cx, cy + 0.5);
+        dots.push({ x: cx, y: cy, rank: o.rank, midi: o.midi, slot });
+      }
+    }
+    ctx.textAlign = 'start';
+    ctx.globalAlpha = 1;
   }
 
   // cursor
@@ -235,6 +396,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, g: Geometry, v: View, st
   }
   ctx.globalAlpha = 1;
   ctx.restore();
+  return dots;
 }
 
 // ---------------------------------------------------------------------------

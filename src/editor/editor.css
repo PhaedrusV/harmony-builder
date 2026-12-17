@@ -238,6 +238,10 @@ input[type='text'] {
   color: var(--muted);
 }
 .page {
+  /* §11: a page off screen costs no style, layout or paint (a big score is ~34k SVG
+     elements); its box keeps its size from width + aspect-ratio */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
   /* taps select notes, not text */
   user-select: none;
   -webkit-user-select: none;
@@ -277,6 +281,8 @@ input[type='text'] {
 /* grid */
 .grid-area {
   position: relative;
+  /* one finger edits, two fingers pinch / pan (GridView): no browser panning or page zoom here */
+  touch-action: none;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -832,4 +838,107 @@ kbd {
   pointer-events: none;
   display: none;
   z-index: 3;
+}
+.status .warn {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* §11 touch: every control at least 44 px on coarse pointers (iPad).
+   !important: this has to beat the compact sizes set by more specific rules above. */
+.hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  button,
+  select,
+  summary,
+  input:not([type='checkbox']):not([type='radio']),
+  .hit {
+    min-height: 44px !important;
+    min-width: 44px !important;
+  }
+  select {
+    height: auto !important;
+    font-size: 16px; /* also stops iOS zooming into the field */
+  }
+  input:not([type='checkbox']):not([type='radio']),
+  textarea {
+    font-size: 16px;
+  }
+  label:has(> input[type='checkbox']),
+  label:has(> input[type='radio']) {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 22px;
+    height: 22px;
+  }
+  summary {
+    display: flex;
+    align-items: center;
+  }
+  .toolbar {
+    gap: 6px 10px;
+  }
+  .tb-group {
+    gap: 6px;
+  }
+  .oct-bottom {
+    padding: 2px 0;
+  }
+}
+
+/* #perf page */
+.perf-panel {
+  position: fixed;
+  left: 12px;
+  bottom: 40px;
+  z-index: 50;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+}
+.perf-panel header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.perf-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+.perf-panel th,
+.perf-panel td {
+  text-align: right;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.perf-panel th:first-child,
+.perf-panel td:first-child {
+  text-align: left;
+}
+.perf-ok,
+.perf-bad {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+}
+.perf-bad {
+  text-decoration: underline;
 }

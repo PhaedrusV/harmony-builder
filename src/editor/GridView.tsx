@@ -3,24 +3,25 @@
  * a scrolling canvas grid, Pointer Events throughout.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { soundingAt } from '../engine/noteIndex';
+import { overlapping, soundingAt } from '../engine/noteIndex';
 import { spanAt } from '../engine/spelling';
-import type { Tick } from '../model/types';
+import type { Note, Tick } from '../model/types';
 import * as A from '../state/actions';
 import { setUi, useEditor, type EditorStore } from '../state/store';
 import { auditionSpan, onPlayhead, previewPitch, setLoop } from '../audio/player';
 import { measureAt } from '../engine/meter';
 import { positionLabel } from './labels';
-import { drawGrid, drawLabels, drawLane, drawLyricLane, lyricLaneHeight, placementOf, type DrawState, type LaneHit, type LyricHit, type View } from './draw';
-import { buildGeometry, LABEL_W, LANE_H, laneAtY, rowMidiAtY, tickAt, xOf, type Geometry } from './geometry';
+import { drawGrid, drawLabels, drawLane, drawLyricLane, lyricLaneHeight, placementOf, type DrawState, type LaneHit, type LyricHit, type SuggestDot, type View } from './draw';
+import { buildGeometry, COARSE, LABEL_W, LANE_H, laneAtY, rowMidiAtY, tickAt, xOf, type Geometry } from './geometry';
 import { DARK, LIGHT, resolveDark } from './theme';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { entryDuration } from './keyboard';
+import { probe } from './perf';
 
 type Drag =
   | { kind: 'move' | 'resize'; noteId: string; key: string; x0: number; y0: number; start: Tick; end: Tick; midi: number; moved: boolean; lastMidi: number }
-  | { kind: 'empty'; x0: number; y0: number; tick: Tick; midi: number; moved: boolean }
-  | { kind: 'edge'; spanId: string; key: string; x0: number; end: Tick; moved: boolean }
+  | { kind: 'empty'; x0: number; y0: number; tick: Tick; midi: number; moved: boolean; dot?: SuggestDot }
+  | { kind: 'edge'; spanId: string; key: string; x0: number; end: Tick; moved: boolean; clientX: number }
   | { kind: 'span'; spanId: string; x0: number; moved: boolean; badge: boolean; clientX: number; clientY: number }
   | { kind: 'lyric'; x0: number; tick: Tick; moved: boolean; phraseId: string | null; clientX: number; clientY: number };
 
@@ -38,6 +39,8 @@ export function GridView({ store }: { store: EditorStore }) {
   const heads = useRef<Array<HTMLDivElement | null>>([]);
   const geom = useRef<Geometry | null>(null);
   const laneHits = useRef<Map<string, LaneHit>>(new Map());
+  const dotHits = useRef<SuggestDot[]>([]);
+  const area = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const freeze = useRef<Geometry['range'] | undefined>(undefined);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -55,6 +58,7 @@ export function GridView({ store }: { store: EditorStore }) {
   const range = useEditor(store, (s) => s.ui.range);
 
   const draw = useCallback(() => {
+    const t0 = probe.on ? performance.now() : 0;
     frame.current = 0;
     const el = scroller.current;
     const mc = main.current;
@@ -81,7 +85,8 @@ export function GridView({ store }: { store: EditorStore }) {
     }
     geom.current = g;
     sizer.current.style.width = `${g.width}px`;
-    sizer.current.style.height = `${g.height}px`;
+    // room below the last row so it can scroll clear of the ▼+ bar over the row labels
+    sizer.current.style.height = `${g.height + (COARSE ? 52 : 36)}px`;
     if (zoomAnchor.current) {
       el.scrollLeft = Math.max(0, xOf(g, zoomAnchor.current.tick) - zoomAnchor.current.px);
       zoomAnchor.current = null;
@@ -120,17 +125,23 @@ export function GridView({ store }: { store: EditorStore }) {
       dark,
       pal: dark ? DARK : LIGHT,
       range: s.ui.range,
+      warnings: s.ui.warnings,
+      suggest: s.ui.suggest,
     };
     const view: View = { sx: el.scrollLeft, sy: el.scrollTop, w, h };
-    drawGrid(fit(mc, w, h), g, view, st);
+    dotHits.current = drawGrid(fit(mc, w, h), g, view, st);
     drawLabels(fit(lc, LABEL_W, h), g, view, st, LABEL_W);
     laneHits.current = drawLane(fit(kc, w, LANE_H), g, view, st, LANE_H);
     const lh = lyricLaneHeight(s.song);
     lyricHits.current = drawLyricLane(fit(yc, w, lh), g, view, st, lh);
     // count warnings for the active part (read by tests and assistive tech via the label)
     const warns = placementOf(s.analysis).warnings.filter((x) => x.partId === s.ui.activePartId).length;
-    yc.dataset['warnings'] = String(warns);
-    yc.setAttribute('aria-label', warns ? `Lyrics: ${warns} phrase${warns === 1 ? '' : 's'} with syllable/note mismatches` : 'Lyrics');
+    if (yc.dataset['warnings'] !== String(warns)) {
+      // only on change: an attribute write every frame would restyle the canvas every frame
+      yc.dataset['warnings'] = String(warns);
+      yc.setAttribute('aria-label', warns ? `Lyrics: ${warns} phrase${warns === 1 ? '' : 's'} with syllable/note mismatches` : 'Lyrics');
+    }
+    if (probe.on) probe.draws.push(performance.now() - t0);
   }, [store]);
 
   const schedule = useCallback(() => {
@@ -165,6 +176,10 @@ export function GridView({ store }: { store: EditorStore }) {
       }
     };
     const hook = {
+      /** Draw now if a frame is pending (perf probe: measure an edit without waiting for vsync). */
+      drawNow(): void {
+        flush();
+      },
       point(tick: Tick, midi: number): { x: number; y: number } | null {
         flush();
         const el = scroller.current;
@@ -209,6 +224,15 @@ export function GridView({ store }: { store: EditorStore }) {
     };
     const withBadge = {
       ...hook,
+      /** Drawn suggestion dots, in client coordinates. */
+      suggestDots(): Array<{ x: number; y: number; rank: number; midi: number; tick: Tick; end: Tick }> {
+        flush();
+        const el = scroller.current;
+        const c = main.current;
+        if (!el || !c) return [];
+        const r = c.getBoundingClientRect();
+        return dotHits.current.map((d) => ({ x: r.left + d.x - el.scrollLeft, y: r.top + d.y - el.scrollTop, rank: d.rank, midi: d.midi, tick: d.slot.tick, end: d.slot.end }));
+      },
       badgePoint(spanId: string): { x: number; y: number } | null {
         flush();
         const b = laneHits.current.get(spanId)?.badge;
@@ -239,6 +263,115 @@ export function GridView({ store }: { store: EditorStore }) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, [store]);
+
+  // §11 touch: two fingers pinch to zoom horizontally and drag to pan (both at once);
+  // one finger keeps editing. Listens in the capture phase on the whole grid area,
+  // so a second finger cancels whatever the first one started.
+  useEffect(() => {
+    const root = area.current!;
+    const el = scroller.current!;
+    const pts = new Map<number, { x: number; y: number }>();
+    /** Pointers that took part in a gesture: swallowed until they lift. */
+    const gestureIds = new Set<number>();
+    let g0: { a: number; b: number; d0: number; ppb0: number; tick: number; my0: number; top0: number } | null = null;
+    const cancelSingle = (): void => {
+      if (longPress.current) clearTimeout(longPress.current);
+      longPress.current = null;
+      const d = drag.current;
+      drag.current = null;
+      freeze.current = undefined;
+      if (!d) return;
+      if ((d.kind === 'move' || d.kind === 'resize') && d.moved) A.endDrag(store); // keep it; undo reverts
+      if ((d.kind === 'empty' || d.kind === 'lyric') && d.moved) setUi(store, { range: null });
+    };
+    const stop = (e: PointerEvent): void => {
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+    };
+    const onDown = (e: PointerEvent): void => {
+      if (e.pointerType !== 'touch') return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (g0) {
+        gestureIds.add(e.pointerId); // a third finger: ignore
+        stop(e);
+        return;
+      }
+      if (pts.size !== 2) return;
+      cancelSingle();
+      setMenu(null);
+      const [a, b] = [...pts.keys()] as [number, number];
+      const pa = pts.get(a)!;
+      const pb = pts.get(b)!;
+      const g = geom.current;
+      if (!g) return;
+      const mx = (pa.x + pb.x) / 2 - el.getBoundingClientRect().left;
+      g0 = {
+        a,
+        b,
+        d0: Math.max(20, Math.hypot(pa.x - pb.x, pa.y - pb.y)),
+        ppb0: store.getState().ui.pxPerBeat,
+        tick: tickAt(g, el.scrollLeft + mx),
+        my0: (pa.y + pb.y) / 2,
+        top0: el.scrollTop,
+      };
+      gestureIds.add(a);
+      gestureIds.add(b);
+      stop(e);
+    };
+    const onMove = (e: PointerEvent): void => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!gestureIds.has(e.pointerId)) return;
+      stop(e);
+      const pa = g0 && pts.get(g0.a);
+      const pb = g0 && pts.get(g0.b);
+      if (!g0 || !pa || !pb) return;
+      const px = (pa.x + pb.x) / 2 - el.getBoundingClientRect().left;
+      const d = Math.hypot(pa.x - pb.x, pa.y - pb.y);
+      const cur = store.getState().ui.pxPerBeat;
+      const next = Math.min(240, Math.max(16, g0.ppb0 * (d / g0.d0)));
+      el.scrollTop = Math.max(0, g0.top0 - ((pa.y + pb.y) / 2 - g0.my0));
+      if (Math.abs(next - cur) / cur > 0.004) {
+        // the draw keeps the starting tick under the fingers' midpoint: zoom and horizontal pan in one
+        zoomAnchor.current = { tick: g0.tick, px };
+        setUi(store, { pxPerBeat: next });
+      } else {
+        const g = geom.current;
+        if (g) el.scrollLeft = Math.max(0, xOf(g, g0.tick) - px);
+      }
+    };
+    const onUp = (e: PointerEvent): void => {
+      if (!pts.delete(e.pointerId)) return;
+      if (!gestureIds.has(e.pointerId)) return;
+      gestureIds.delete(e.pointerId);
+      stop(e);
+      if (g0 && (e.pointerId === g0.a || e.pointerId === g0.b)) g0 = null;
+    };
+    // Safari's own pinch gesture events: never zoom the page from the grid
+    const noPageZoom = (e: Event): void => e.preventDefault();
+    // touch-action: none already keeps the browser from panning here; consuming touchmove too
+    // stops it starting a scroll / fling it won't perform, which swallows the next tap's click
+    // (a toolbar button tapped right after a two-finger pan did nothing)
+    const noNativeScroll = (e: TouchEvent): void => {
+      if (e.cancelable) e.preventDefault();
+    };
+    root.addEventListener('touchmove', noNativeScroll, { passive: false });
+    root.addEventListener('pointerdown', onDown, true);
+    root.addEventListener('pointermove', onMove, true);
+    root.addEventListener('pointerup', onUp, true);
+    root.addEventListener('pointercancel', onUp, true);
+    root.addEventListener('gesturestart', noPageZoom);
+    root.addEventListener('gesturechange', noPageZoom);
+    return () => {
+      root.removeEventListener('pointerdown', onDown, true);
+      root.removeEventListener('pointermove', onMove, true);
+      root.removeEventListener('pointerup', onUp, true);
+      root.removeEventListener('pointercancel', onUp, true);
+      root.removeEventListener('gesturestart', noPageZoom);
+      root.removeEventListener('gesturechange', noPageZoom);
+      root.removeEventListener('touchmove', noNativeScroll);
+    };
   }, [store]);
 
   // keep the cursor / selection in view after keyboard moves
@@ -279,7 +412,12 @@ export function GridView({ store }: { store: EditorStore }) {
     return { x: e.clientX - r.left + el.scrollLeft, y: e.clientY - r.top + el.scrollTop };
   };
 
-  const hitNote = (x: number, y: number, edgePx: number): { noteId: string; edge: boolean } | null => {
+  /**
+   * Note under a point. On touch every note is at least 44 px wide as a target
+   * (§11): short notes answer within (44 − width) / 2 px of either side,
+   * the nearest one winning.
+   */
+  const hitNote = (x: number, y: number, edgePx: number, touch = false): { noteId: string; edge: boolean } | null => {
     const g = geom.current;
     if (!g) return null;
     const s = store.getState();
@@ -288,15 +426,51 @@ export function GridView({ store }: { store: EditorStore }) {
     if (!laneAt || laneAt.kind !== 'row') return null;
     const t = tickAt(g, x);
     const parts = [...s.song.parts].sort((a, b) => (a.id === s.ui.activePartId ? -1 : b.id === s.ui.activePartId ? 1 : a.order - b.order));
+    const result = (n: Note): { noteId: string; edge: boolean } => {
+      const w = n.dur * g.pxPerTick;
+      const xe = xOf(g, n.start + n.dur);
+      // touch: short notes have no resize edge (pinch to zoom in, then drag the edge)
+      const edge = xe - x <= edgePx && x <= xe + 1 && w >= (touch ? 3 * edgePx : 14);
+      return { noteId: n.id, edge };
+    };
     for (const p of parts) {
       const n = soundingAt(s.analysis.index, p.id, t);
-      if (n && n.midi === laneAt.midi) {
-        const xe = xOf(g, n.start + n.dur);
-        const edge = xe - x <= edgePx && n.dur * g.pxPerTick >= 14;
-        return { noteId: n.id, edge };
+      if (n && n.midi === laneAt.midi) return result(n);
+    }
+    if (!touch) return null;
+    const slop = 22;
+    let best: Note | null = null;
+    let bd = Infinity;
+    for (const p of parts) {
+      for (const n of overlapping(s.analysis.index, p.id, tickAt(g, x - slop), tickAt(g, x + slop) + 1)) {
+        if (n.midi !== laneAt.midi) continue;
+        const x0 = xOf(g, n.start);
+        const x1 = xOf(g, n.start + n.dur);
+        const pad = Math.max(0, (44 - (x1 - x0)) / 2);
+        if (x < x0 - pad || x > x1 + pad) continue;
+        const d = Math.abs(x - (x0 + x1) / 2);
+        if (d < bd) {
+          bd = d;
+          best = n;
+        }
+      }
+      if (best) break; // the active part first
+    }
+    return best ? result(best) : null;
+  };
+
+  /** Suggestion dot under a point (within `radius` px; touch gets a 44 px target, §11). */
+  const nearestDot = (x: number, y: number, radius: number): SuggestDot | undefined => {
+    let best: SuggestDot | undefined;
+    let bd = radius;
+    for (const d of dotHits.current) {
+      const dist = Math.hypot(d.x - x, d.y - y);
+      if (dist <= bd) {
+        bd = dist;
+        best = d;
       }
     }
-    return null;
+    return best;
   };
 
   const clearLongPress = () => {
@@ -304,10 +478,10 @@ export function GridView({ store }: { store: EditorStore }) {
     longPress.current = null;
   };
 
-  const openNoteMenu = (clientX: number, clientY: number, x: number, y: number): void => {
+  const openNoteMenu = (clientX: number, clientY: number, x: number, y: number, touch = false): void => {
     const g = geom.current;
     if (!g) return;
-    const hit = hitNote(x, y, 0);
+    const hit = hitNote(x, y, 0, touch);
     const s = store.getState();
     const t = tickAt(g, x);
     if (hit) {
@@ -332,8 +506,11 @@ export function GridView({ store }: { store: EditorStore }) {
     const { x, y } = contentPoint(e);
     const s = store.getState();
     const edgePx = e.pointerType === 'touch' ? 14 : 7;
-    const hit = e.altKey ? null : hitNote(x, y, edgePx);
-    if (hit) {
+    const dot = s.ui.suggest && !e.altKey ? nearestDot(x, y, e.pointerType === 'mouse' ? 11 : 22) : undefined;
+    const hit = e.altKey || dot ? null : hitNote(x, y, edgePx, e.pointerType !== 'mouse');
+    if (dot) {
+      drag.current = { kind: 'empty', x0: x, y0: y, tick: dot.slot.tick, midi: dot.midi, moved: false, dot };
+    } else if (hit) {
       const n = s.song.notes.find((k) => k.id === hit.noteId)!;
       setUi(store, { selectedNoteId: n.id, activePartId: n.partId, cursor: { tick: n.start, midi: n.midi }, picker: null, badge: null });
       drag.current = { kind: hit.edge ? 'resize' : 'move', noteId: n.id, key: `drag${++dragSeq}`, x0: x, y0: y, start: n.start, end: n.start + n.dur, midi: n.midi, moved: false, lastMidi: n.midi };
@@ -352,7 +529,7 @@ export function GridView({ store }: { store: EditorStore }) {
         if (d && !d.moved) {
           drag.current = null;
           freeze.current = undefined;
-          openNoteMenu(cx, cy, x, y);
+          openNoteMenu(cx, cy, x, y, true);
         }
       }, LONG_PRESS_MS);
     }
@@ -394,6 +571,10 @@ export function GridView({ store }: { store: EditorStore }) {
     if (d.kind === 'empty' && d.moved) {
       const r = s.ui.range;
       if (r) setUi(store, (ui) => ({ cursor: { tick: r.start, midi: ui.cursor.midi }, selectedNoteId: null }));
+    } else if (d.kind === 'empty' && !d.moved && d.dot) {
+      if (s.ui.range) setUi(store, { range: null });
+      const midi = A.placeSuggestion(store, d.dot.rank, d.dot.slot);
+      if (midi !== false && s.ui.playOnEntry) void previewPitch(midi);
     } else if (d.kind === 'empty' && !d.moved) {
       const start = A.snapTick(s.song, d.tick, s.ui.snap, 'floor');
       const partId = s.ui.activePartId;
@@ -429,18 +610,22 @@ export function GridView({ store }: { store: EditorStore }) {
     const { x, y } = lanePoint(e);
     const s = store.getState();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const edgePx = e.pointerType === 'touch' ? 14 : 7;
+    // touch: a 44 px wide edge handle; a tap on it (no drag) still opens the chord under the finger
+    const edgePx = e.pointerType === 'mouse' ? 7 : 22;
     const spans = s.analysis.spans;
     const edge = spans.find((sp) => sp.end < g.songEnd && Math.abs(xOf(g, sp.end) - x) <= edgePx);
     if (edge) {
-      drag.current = { kind: 'edge', spanId: edge.spanId, key: `edge${++dragSeq}`, x0: x, end: edge.end, moved: false };
+      drag.current = { kind: 'edge', spanId: edge.spanId, key: `edge${++dragSeq}`, x0: x, end: edge.end, moved: false, clientX: e.clientX };
       return;
     }
     const t = tickAt(g, x);
     const sp = spanAt(s.analysis, t);
     if (!sp) return;
     const b = laneHits.current.get(sp.spanId)?.badge;
-    const badge = !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+    // touch: the "picked X" badge answers over at least 44 × 44 px
+    const padX = b && e.pointerType !== 'mouse' ? Math.max(0, (44 - b.w) / 2) : 0;
+    const padY = b && e.pointerType !== 'mouse' ? Math.max(0, (44 - b.h) / 2) : 0;
+    const badge = !!b && x >= b.x - padX && x <= b.x + b.w + padX && y >= b.y - padY && y <= b.y + b.h + padY;
     drag.current = { kind: 'span', spanId: sp.spanId, x0: x, moved: false, badge, clientX: e.clientX, clientY: e.clientY };
     const cx = e.clientX;
     const cy = e.clientY;
@@ -478,14 +663,21 @@ export function GridView({ store }: { store: EditorStore }) {
     drag.current = null;
     if (!d) return;
     if (d.kind === 'edge' && d.moved) A.endDrag(store);
-    if (d.kind === 'span' && !d.moved) {
-      const anchor = { x: d.clientX, y: lane.current!.getBoundingClientRect().bottom + 4 };
-      const sp = store.getState().analysis.spanById.get(d.spanId);
-      if (d.badge) setUi(store, { badge: { spanId: d.spanId, ...anchor }, picker: null });
+    let tap: { spanId: string; clientX: number; badge: boolean } | null = null;
+    if (d.kind === 'span' && !d.moved) tap = d;
+    else if (d.kind === 'edge' && !d.moved) {
+      const g = geom.current;
+      const sp = g ? spanAt(store.getState().analysis, tickAt(g, d.x0)) : undefined;
+      if (sp) tap = { spanId: sp.spanId, clientX: d.clientX, badge: false };
+    }
+    if (tap) {
+      const anchor = { x: tap.clientX, y: lane.current!.getBoundingClientRect().bottom + 4 };
+      const sp = store.getState().analysis.spanById.get(tap.spanId);
+      if (tap.badge) setUi(store, { badge: { spanId: tap.spanId, ...anchor }, picker: null });
       else {
-        setUi(store, { picker: { spanId: d.spanId, ...anchor }, badge: null });
+        setUi(store, { picker: { spanId: tap.spanId, ...anchor }, badge: null });
         // §8: tapping a chord label plays its declared tones, close around C4
-        if (store.getState().ui.playOnEntry) auditionSpan(store, d.spanId, 'declared');
+        if (store.getState().ui.playOnEntry) auditionSpan(store, tap.spanId, 'declared');
       }
       // the focus (boxed chord tones) follows the clicked span: keep the selection only if it lies in that span
       if (sp)
@@ -511,11 +703,21 @@ export function GridView({ store }: { store: EditorStore }) {
     if (!g) return;
     const r = e.currentTarget.getBoundingClientRect();
     const y = e.clientY - r.top + scroller.current!.scrollTop;
+    const touch = e.pointerType !== 'mouse';
+    const chevronW = touch || COARSE ? 44 : 22;
+    const inChevron = e.clientX - r.left < chevronW;
     const i = laneAtY(g, y);
-    const l = g.lanes[i];
+    let l = g.lanes[i];
     if (!l) return;
+    // touch: a collapsed-row strip (8 px) answers within 18 px of its middle, a 44 px target
+    if (touch && inChevron && l.kind === 'row') {
+      for (const j of [i - 1, i + 1]) {
+        const s2 = g.lanes[j];
+        if (s2?.kind === 'slot' && Math.abs(g.laneTop[j]! + g.laneH[j]! / 2 - y) <= 22) l = s2;
+      }
+    }
     if (l.kind === 'slot') A.toggleChromatic(store, l.pc);
-    else if (l.collapsible && e.clientX - r.left < 22) A.toggleChromatic(store, l.pc);
+    else if (l.collapsible && inChevron) A.toggleChromatic(store, l.pc);
     else setUi(store, (ui) => ({ cursor: { tick: ui.cursor.tick, midi: l.midi }, selectedNoteId: null }));
   };
 
@@ -587,7 +789,7 @@ export function GridView({ store }: { store: EditorStore }) {
   const rangeLabel = (t: Tick, end = false): string => positionLabel(store.getState().analysis.measures, t, end);
 
   return (
-    <div className="grid-area" style={{ gridTemplateRows: `${LANE_H}px minmax(0, 1fr) ${lyricH}px` }}>
+    <div ref={area} className="grid-area" style={{ gridTemplateRows: `${LANE_H}px minmax(0, 1fr) ${lyricH}px`, gridTemplateColumns: `${LABEL_W}px minmax(0, 1fr)` }}>
       <div className="corner">
         <button className="oct" title="Show one more octave above" aria-label="Show one more octave above" onClick={() => A.octaveToggle(store, 'above', true)}>
           ▲+

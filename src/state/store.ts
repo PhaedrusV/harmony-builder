@@ -13,6 +13,7 @@ import { applyPatches, enablePatches, produceWithPatches, setAutoFreeze, type Dr
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { analyzeSong, reanalyze, type DirtyRegion, type SongAnalysis } from '../engine/analysis';
+import type { WarningOptions } from '../engine/warnings';
 import type { Note, Song, SongView, Tick } from '../model/types';
 import { PPQ } from '../model/types';
 
@@ -22,6 +23,9 @@ enablePatches();
 setAutoFreeze(false);
 
 export type Theme = 'system' | 'light' | 'dark';
+
+export const ROW_COMPACT = 24;
+export const ROW_TOUCH = 44;
 
 export interface UiState {
   activePartId: string;
@@ -47,6 +51,20 @@ export interface UiState {
   range: { start: Tick; end: Tick } | null;
   /** Open lyric editor: an existing phrase, or a new one over `range`. */
   lyricEdit: { phraseId: string | null; x: number; y: number } | null;
+  /** Part-writing warnings shown (§4.4). */
+  warnings: WarningOptions;
+  /** Suggestion mode (§4.5): ranked dots in the active part's lane. */
+  suggest: boolean;
+}
+
+/** UI settings that are user preferences: kept when another song is opened and saved in localStorage. */
+export const PREF_KEYS = ['pxPerBeat', 'rowHeight', 'theme', 'preview', 'playOnEntry', 'duration', 'snap', 'warnings', 'suggest'] as const;
+export type Prefs = Pick<UiState, (typeof PREF_KEYS)[number]>;
+
+export function prefsOf(ui: UiState): Prefs {
+  const out: Record<string, unknown> = {};
+  for (const k of PREF_KEYS) out[k] = ui[k];
+  return out as Prefs;
 }
 
 export interface HistoryEntry {
@@ -80,7 +98,8 @@ export const defaultUi = (song: Song): UiState => ({
   selectedNoteId: null,
   cursor: { tick: 0, midi: 67 },
   pxPerBeat: 56,
-  rowHeight: 24,
+  // §11: 44 px rows on touch-first devices (iPad), so every cell and note is a 44 px target
+  rowHeight: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? ROW_TOUCH : ROW_COMPACT,
   playOnEntry: true,
   theme: 'system',
   panel: null,
@@ -89,6 +108,8 @@ export const defaultUi = (song: Song): UiState => ({
   badge: null,
   range: null,
   lyricEdit: null,
+  warnings: { range: true, crossing: true, parallels: true },
+  suggest: false,
 });
 
 export function createEditorStore(song: Song) {
@@ -264,7 +285,7 @@ export function loadSong(store: EditorStore, song: Song): void {
     past: [],
     future: [],
     revision: s.revision + 1,
-    ui: { ...defaultUi(song), pxPerBeat: s.ui.pxPerBeat, rowHeight: s.ui.rowHeight, theme: s.ui.theme, preview: s.ui.preview, playOnEntry: s.ui.playOnEntry, duration: s.ui.duration, snap: s.ui.snap },
+    ui: { ...defaultUi(song), ...prefsOf(s.ui) },
   });
 }
 

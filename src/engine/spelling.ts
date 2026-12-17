@@ -12,9 +12,9 @@
  *     repeats the pitch or there is none, where it came from.
  *  5. Otherwise: closest to the key center on the line of fifths.
  */
-import type { Note } from '../model/types';
+import type { Note, Tick } from '../model/types';
 import { keyAt, type SongAnalysis, type SpanAnalysis } from './analysis';
-import { neighbors } from './noteIndex';
+import { neighbors, overlapping } from './noteIndex';
 import { has, pc } from './pcset';
 import { lofInKey, pcOfSpelling, spellInKey, spellingAtLof, type KeyInfo } from './pitch';
 import { declaredMask as declaredMaskOf, spellReading } from './naming';
@@ -74,13 +74,57 @@ export function spellNote(a: SongAnalysis, note: Note): string {
 export function rowLabel(a: SongAnalysis, p: number, key: KeyInfo): string {
   if (has(key.diatonicMask, p)) return spellInKey(p, key);
   const seen = new Set<string>();
-  for (const n of a.song.notes) if (pc(n.midi) === p) seen.add(spellNote(a, n));
+  const take = (m: Map<number, Set<string>>): void => {
+    for (const sp of m.get(p) ?? []) seen.add(sp);
+  };
+  let t = 0;
   for (const s of a.spans) {
-    const d = s.spanRef.declared;
-    if (d && has(declaredMaskOf(d), p)) {
-      const sp = spellReading(d.rootSpelling, d.rootPc, getTemplate(d.template), []).get(p);
-      if (sp) seen.add(sp);
+    if (s.start > t) take(spellingsFrom(a, t, s.start)); // notes outside every span (normally none)
+    take(spanSpellings(a, s));
+    if (seen.size > 1) return spellInKey(p, key);
+    t = Math.max(t, s.end);
+  }
+  take(spellingsFrom(a, t, Infinity));
+  return seen.size === 1 ? [...seen][0]! : spellInKey(p, key);
+}
+
+/** Spellings, per pc, of the notes starting in [start, end). */
+function spellingsFrom(a: SongAnalysis, start: Tick, end: Tick, into = new Map<number, Set<string>>()): Map<number, Set<string>> {
+  for (const partId of a.index.byPart.keys()) {
+    for (const n of overlapping(a.index, partId, start, end)) {
+      if (n.start < start) continue;
+      const p = pc(n.midi);
+      let set = into.get(p);
+      if (!set) into.set(p, (set = new Set()));
+      set.add(spellNote(a, n));
     }
   }
-  return seen.size === 1 ? [...seen][0]! : spellInKey(p, key);
+  return into;
+}
+
+const spanSpellingCache = new WeakMap<SpanAnalysis, Map<number, Set<string>>>();
+
+/**
+ * Spellings, per pc, of the notes starting in a span and of its declared chord's
+ * tones. Cached on the span's analysis: reanalysis hands back the same object only
+ * when nothing a spelling depends on changed (the span's notes, their neighbours —
+ * dirty ranges are widened to them — its key and chord), so after an edit only the
+ * re-analyzed spans are spelled again instead of the whole song (§11).
+ */
+function spanSpellings(a: SongAnalysis, s: SpanAnalysis): Map<number, Set<string>> {
+  let m = spanSpellingCache.get(s);
+  if (m) return m;
+  m = spellingsFrom(a, s.start, s.end);
+  const d = s.spanRef.declared;
+  if (d) {
+    const mask = declaredMaskOf(d);
+    for (const [p, sp] of spellReading(d.rootSpelling, d.rootPc, getTemplate(d.template), [])) {
+      if (!has(mask, p)) continue;
+      let set = m.get(p);
+      if (!set) m.set(p, (set = new Set()));
+      set.add(sp);
+    }
+  }
+  spanSpellingCache.set(s, m);
+  return m;
 }

@@ -7,7 +7,10 @@ import { gridLanes, rowVisibility, visibleRange, type GridLane, type PitchRange,
 import type { Song, Tick } from '../model/types';
 import { PPQ } from '../model/types';
 
-export const LABEL_W = 64;
+/** Touch-first device (iPad): controls and canvas targets get 44 px (§11). */
+export const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/** Row-label column; wide enough on touch for two 44 px octave buttons side by side. */
+export const LABEL_W = COARSE ? 92 : 64;
 export const LANE_H = 50;
 export const SLOT_H = 8;
 

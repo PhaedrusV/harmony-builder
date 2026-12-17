@@ -5,10 +5,11 @@
  * Beside the grid on wide screens, below it on narrow ones; the divider
  * between them resizes.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { engravingChanged, exportSettingsFor, PAGE_MM, type ExportSettings } from '../export/settings';
 import { renderScore, type RenderedFile } from '../output/renderer';
 import { onPlayhead } from '../audio/player';
+import { probe } from './perf';
 import { setUi, useEditor, type EditorStore } from '../state/store';
 
 export const PREVIEW_DEBOUNCE_MS = 300;
@@ -42,74 +43,158 @@ export function PreviewPane({ store }: { store: EditorStore }) {
   const ex = exportSettingsFor(store.getState().song);
   void settings; // subscribe: the summary line follows the settings
 
+  /** What the preview still has to do for the latest song (the perf run waits for it). */
+  const work = useRef({ timer: false, render: false, insert: false });
+  const syncBusy = (): void => {
+    const w = work.current;
+    probe.previewBusy = w.timer || w.render || w.insert;
+  };
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
     let again = false;
     let alive = true;
     const run = async (): Promise<void> => {
+      work.current.timer = false;
       if (busy) {
         again = true;
         return;
       }
       busy = true;
+      work.current.render = true;
+      syncBusy();
       const song = store.getState().song;
+      let changed = false;
       try {
         const r = await renderScore(song, exportSettingsFor(song), { noteIds: true });
         if (alive) {
           setFiles(r.files);
           setStatus({ state: 'ready', ms: r.ms });
-          setGen((g) => g + 1);
+          changed = true;
         }
       } catch (err) {
         if (alive) setStatus({ state: 'error', msg: err instanceof Error ? err.message : String(err) });
       }
       busy = false;
+      work.current.render = false;
+      if (changed) work.current.insert = true; // cleared when the pages are in
       if (again && alive) {
         again = false;
         void run();
       }
+      syncBusy();
     };
     void run();
+    let held = false;
     const unsub = store.subscribe((s, p) => {
       if (!engravingChanged(s.song, p.song)) return;
       clearTimeout(timer);
-      timer = setTimeout(() => void run(), PREVIEW_DEBOUNCE_MS);
+      if (probe.previewPaused) held = true;
+      else {
+        timer = setTimeout(() => void run(), PREVIEW_DEBOUNCE_MS);
+        work.current.timer = true;
+      }
+      syncBusy();
     });
+    probe.resumePreview = () => {
+      if (held) void run();
+      held = false;
+    };
     return () => {
       alive = false;
       unsub();
       clearTimeout(timer);
+      probe.resumePreview = null;
+      work.current = { timer: false, render: false, insert: false };
+      syncBusy();
     };
   }, [store]);
+
+  // §11: the engraved pages go into the DOM a few at a time (about 6 ms of parsing per
+  // frame, pages nearest the view first) instead of one long task — a 26-page score is
+  // ~100 ms of SVG parsing, which would stall the grid right after an edit. Old pages stay
+  // up until replaced. `shown` is the engraving the DOM holds once insertion finishes.
+  const [shown, setShown] = useState<RenderedFile[] | null>(null);
+  useEffect(() => {
+    const el = body.current;
+    if (!el || !files) return;
+    let raf = 0;
+    const queue: Array<{ div: HTMLElement; svg: string }> = [];
+    files.forEach((f, fi) =>
+      f.pages.forEach((svg, pi) => {
+        const div = el.querySelector<HTMLElement>(`[data-file="${fi}"] [data-page="${pi}"]`);
+        if (div && (div as HTMLElement & { __svg?: string }).__svg !== svg) queue.push({ div, svg });
+      }),
+    );
+    const view = el.getBoundingClientRect();
+    const dist = (d: HTMLElement): number => {
+      const r = d.getBoundingClientRect();
+      return r.bottom < view.top ? view.top - r.bottom : r.top > view.bottom ? r.top - view.bottom : 0;
+    };
+    queue.sort((a, b) => dist(a.div) - dist(b.div));
+    const step = (): void => {
+      const t0 = performance.now();
+      while (queue.length && performance.now() - t0 < 6) {
+        const { div, svg } = queue.shift()!;
+        div.innerHTML = svg;
+        (div as HTMLElement & { __svg?: string }).__svg = svg;
+      }
+      if (queue.length) raf = requestAnimationFrame(step);
+      else {
+        setShown(files);
+        setGen((g) => g + 1);
+        work.current.insert = false;
+        syncBusy();
+      }
+    };
+    step();
+    return () => cancelAnimationFrame(raf);
+  }, [files]);
+  /** grid note id → engraved element ids, per file. */
+  const xidsByNote = useMemo(
+    () =>
+      shown?.map((f) => {
+        const m = new Map<string, string[]>();
+        for (const [xid, nid] of Object.entries(f.noteIds ?? {})) m.set(nid, [...(m.get(nid) ?? []), xid]);
+        return m;
+      }),
+    [shown],
+  );
+  const lit = useRef<Element[]>([]);
 
   // mark the grid's selected note in the score
   useEffect(() => {
     const el = body.current;
-    if (!el) return;
-    for (const n of el.querySelectorAll('.hb-sel')) n.classList.remove('hb-sel');
-    if (!selected || !files) return;
-    files.forEach((f, fi) => {
+    for (const n of lit.current) n.classList.remove('hb-sel');
+    lit.current = [];
+    if (!el || !selected || !shown || !xidsByNote) return;
+    shown.forEach((_, fi) => {
+      const xids = xidsByNote[fi]?.get(selected);
+      if (!xids) return;
       const sec = el.querySelector(`[data-file="${fi}"]`);
-      if (!sec || !f.noteIds) return;
-      for (const [xid, nid] of Object.entries(f.noteIds)) {
-        if (nid === selected) sec.querySelector(`[id="${xid}"]`)?.classList.add('hb-sel');
+      for (const xid of xids) {
+        const g = sec?.querySelector(`[id="${xid}"]`);
+        if (g) {
+          g.classList.add('hb-sel');
+          lit.current.push(g);
+        }
       }
     });
-  }, [files, selected]);
+  }, [shown, selected, xidsByNote]);
 
   // playhead (§8): the sounding notes turn red, a line runs through their system, and the pane follows
   const cursor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = body.current;
-    if (!el || !files) return;
+    if (!el || !shown) return;
     const byNote = new Map<string, Element[]>();
-    files.forEach((f, fi) => {
+    shown.forEach((f, fi) => {
       const sec = el.querySelector(`[data-file="${fi}"]`);
       if (!sec || !f.noteIds) return;
-      for (const [xid, nid] of Object.entries(f.noteIds)) {
-        const g = sec.querySelector(`[id="${xid}"]`);
-        if (g) byNote.set(nid, [...(byNote.get(nid) ?? []), g]);
+      // one pass over the engraved notes (an [id=…] query per note is a full-tree search each)
+      for (const g of sec.querySelectorAll('g.note')) {
+        const nid = f.noteIds[g.id];
+        if (nid) byNote.set(nid, [...(byNote.get(nid) ?? []), g]);
       }
     });
     let lit: Element[] = [];
@@ -154,14 +239,14 @@ export function PreviewPane({ store }: { store: EditorStore }) {
       off();
       clear();
     };
-  }, [files, store]);
+  }, [shown, store]);
 
   const onClick = useCallback(
     (e: React.MouseEvent) => {
       const target = e.target as Element;
       const sec = target.closest<HTMLElement>('[data-file]');
-      if (!sec || !files) return;
-      const file = files[Number(sec.dataset['file'])];
+      if (!sec || !shown) return;
+      const file = shown[Number(sec.dataset['file'])];
       if (!file?.noteIds) return;
       let g = target.closest('g.note');
       if (!g) {
@@ -189,7 +274,7 @@ export function PreviewPane({ store }: { store: EditorStore }) {
         badge: null,
       });
     },
-    [files, store],
+    [shown, store],
   );
 
   const [pw, ph] = PAGE_MM[ex.page];
@@ -230,14 +315,14 @@ export function PreviewPane({ store }: { store: EditorStore }) {
         {files?.map((f, fi) => (
           <div key={fi} data-file={fi} className="preview-file">
             {multi && <div className="preview-file-name">{f.name}</div>}
-            {f.pages.map((svg, pi) => (
+            {f.pages.map((_, pi) => (
               <div
                 key={pi}
                 className="page"
                 style={{ width: `calc(${zoom * 100}% - 24px)`, aspectRatio: `${pw} / ${ph}` }}
                 data-testid="preview-page"
                 aria-label={`Page ${pi + 1}`}
-                dangerouslySetInnerHTML={{ __html: svg }}
+                data-page={pi}
               />
             ))}
           </div>
